@@ -33,6 +33,7 @@ import { Entrypoint } from '@nestjs/core/inspector/interfaces/entrypoint.interfa
 import { SerializedGraph } from '@nestjs/core/inspector/serialized-graph.js';
 import { identity } from 'es-toolkit';
 import { GraphQLError, GraphQLResolveInfo } from 'graphql';
+import { BatchFieldMetadata } from '../decorators/batch-resolve-field.decorator.js';
 import { SubscriptionOptions } from '../decorators/subscription.decorator.js';
 import { getUseFieldMiddleware } from '../decorators/use-field-middleware.decorator.js';
 import { AbstractGraphQLDriver } from '../drivers/abstract-graphql.driver.js';
@@ -40,6 +41,7 @@ import { GqlParamtype } from '../enums/gql-paramtype.enum.js';
 import { Resolver } from '../enums/resolver.enum.js';
 import { GqlParamsFactory } from '../factories/params.factory.js';
 import {
+  BATCH_RESOLVER_METADATA,
   FIELD_RESOLVER_COMPOSITION_METADATA,
   FIELD_RESOLVER_MIDDLEWARE_METADATA,
   FIELD_TYPENAME,
@@ -51,6 +53,10 @@ import {
 import { FieldMiddleware, GqlModuleOptions } from '../interfaces/index.js';
 import { GqlEntrypointMetadata } from '../interfaces/gql-entrypoint-metadata.interface.js';
 import { ResolverMetadata } from '../interfaces/resolver-metadata.interface.js';
+import {
+  createBatchFieldResolver,
+  preloadDataLoaderPackage,
+} from '../utils/batch-field-resolver.util.js';
 import { decorateFieldResolverWithMiddleware } from '../utils/decorate-field-resolver.util.js';
 import {
   ExtractedResolverMetadata,
@@ -219,6 +225,24 @@ export class ResolversExplorerService extends BaseExplorerService {
     const mapArgs = createArgsMapper(instance.constructor, resolver.methodName);
     const contextOptions = this.getContextOptions(resolver);
 
+    const batchMetadata = isPropertyResolver
+      ? this.getBatchFieldMetadata(prototype, resolver.methodName)
+      : undefined;
+
+    /**
+     * Batching sits between the resolver context and the field middleware, so
+     * that the method is called once per batch while the middleware keeps
+     * running once per field.
+     */
+    const applyBatchingIfNeeded = (callback: (...args: any[]) => any) =>
+      batchMetadata
+        ? createBatchFieldResolver(callback, {
+            name: `${instance.constructor.name}#${resolver.methodName}`,
+            keyBy: batchMetadata.keyBy,
+            dataLoader: batchMetadata.dataLoader,
+          })
+        : callback;
+
     if (isRequestScoped) {
       const filtersEnabled = !contextOptions || contextOptions.filters;
       let creationErrorHandler: ExternalExceptionsHandler | null | undefined;
@@ -287,7 +311,7 @@ export class ResolversExplorerService extends BaseExplorerService {
       const wrappedCallback = this.withMappedArgs(resolverCallback, mapArgs);
       return isPropertyResolver
         ? this.registerFieldMiddlewareIfExists(
-            wrappedCallback,
+            applyBatchingIfNeeded(wrappedCallback),
             instance,
             resolver.methodName,
           )
@@ -304,7 +328,7 @@ export class ResolversExplorerService extends BaseExplorerService {
     ) {
       const resolverFn = prototype[resolver.methodName];
       if (typeof resolverFn === 'function') {
-        return resolverFn.bind(instance);
+        return applyBatchingIfNeeded(resolverFn.bind(instance));
       }
     }
 
@@ -326,11 +350,30 @@ export class ResolversExplorerService extends BaseExplorerService {
 
     return isPropertyResolver
       ? this.registerFieldMiddlewareIfExists(
-          wrappedCallback,
+          applyBatchingIfNeeded(wrappedCallback),
           instance,
           resolver.methodName,
         )
       : this.resolverDecoratorHost.decorate(wrappedCallback);
+  }
+
+  /**
+   * Reads the metadata left behind by `@BatchResolveField()` and, when the
+   * method is indeed a batch one, starts resolving the optional `dataloader`
+   * peer dependency while the schema is still being built.
+   */
+  private getBatchFieldMetadata(
+    prototype: object,
+    methodKey: string,
+  ): BatchFieldMetadata | undefined {
+    const metadata: BatchFieldMetadata | undefined = Reflect.getMetadata(
+      BATCH_RESOLVER_METADATA,
+      prototype[methodKey as keyof typeof prototype],
+    );
+    if (metadata) {
+      preloadDataLoaderPackage();
+    }
+    return metadata;
   }
 
   /**
