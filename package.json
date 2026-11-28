@@ -29,8 +29,8 @@
     "graphql": "16.14.2"
   },
   "devDependencies": {
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-angular": "21.2.4",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-angular": "21.3.0",
     "@types/node": "26.6.11",
     "@types/node-fetch": "3.0.3",
     "@types/normalize-path": "3.0.2",
