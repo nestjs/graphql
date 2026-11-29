@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Type } from '@nestjs/common';
 import {
+  CUSTOM_ROUTE_ARGS_METADATA,
   EXCEPTION_FILTERS_METADATA,
   GUARDS_METADATA,
   INTERCEPTORS_METADATA,
@@ -322,7 +323,19 @@ export class ResolversExplorerService extends BaseExplorerService {
       contextOptions,
       'graphql',
     );
-    const wrappedCallback = this.withMappedArgs(resolverCallback, mapArgs);
+    const fastCallback =
+      isPropertyResolver &&
+      this.createFastParamsResolver(
+        instance,
+        prototype,
+        resolver.methodName,
+        contextOptions,
+        resolverCallback,
+      );
+    const wrappedCallback = this.withMappedArgs(
+      fastCallback || resolverCallback,
+      mapArgs,
+    );
 
     return isPropertyResolver
       ? this.registerFieldMiddlewareIfExists(
@@ -331,6 +344,94 @@ export class ResolversExplorerService extends BaseExplorerService {
           resolver.methodName,
         )
       : this.resolverDecoratorHost.decorate(wrappedCallback);
+  }
+
+  /**
+   * Returns a field resolver that reads its `@Parent()`, `@Args()`,
+   * `@Context()` and `@Info()` params and calls the method directly, when
+   * nothing else runs around the call: no enhancers, field middleware or
+   * pipes (global ones included), and no custom param decorators. The
+   * `ExternalContextCreator` callback would return a promise for every
+   * field, which makes the executor wait for each item of a list separately.
+   * The calls it can't settle the same way (a param that is a thenable, or
+   * one that throws) go to `fallback`. Returns `null` when it doesn't apply.
+   */
+  private createFastParamsResolver(
+    instance: object,
+    prototype: any,
+    methodKey: string,
+    contextOptions:
+      | { guards: boolean; filters: boolean; interceptors: boolean }
+      | undefined,
+    fallback: (...args: any[]) => Promise<any>,
+  ): ((...args: any[]) => any) | null {
+    const handler = prototype[methodKey];
+    const metadata: Record<
+      string,
+      { index: number; data?: any; pipes?: unknown[] }
+    > =
+      Reflect.getMetadata(
+        PARAM_ARGS_METADATA,
+        instance.constructor,
+        methodKey,
+      ) ?? {};
+    const keys = Object.keys(metadata);
+    if (
+      typeof handler !== 'function' ||
+      keys.length === 0 ||
+      keys.some((key) => key.includes(CUSTOM_ROUTE_ARGS_METADATA)) ||
+      this.hasFieldResolverPipeline(instance, methodKey, contextOptions) ||
+      this.hasPipes(instance, handler, Object.values(metadata))
+    ) {
+      return null;
+    }
+    const params = keys.map((key) => ({
+      index: metadata[key].index,
+      type: Number(key.split(':')[0]),
+      data: metadata[key].data,
+    }));
+    const argsLength = Math.max(...params.map(({ index }) => index)) + 1;
+    const paramsFactory = this.gqlParamsFactory;
+    const externalContextCreator = this.externalContextCreator;
+
+    return (...args: any[]) => {
+      const handlerArgs = new Array(argsLength).fill(undefined);
+      try {
+        for (const { index, type, data } of params) {
+          const value = paramsFactory.exchangeKeyForValue(type, data, args);
+          if (isObjectLike(value) && isFunction((value as any).then)) {
+            return fallback(...args);
+          }
+          handlerArgs[index] = value;
+        }
+      } catch {
+        return fallback(...args);
+      }
+      const result = handler.apply(instance, handlerArgs);
+      return isObjectLike(result) && isFunction((result as any).subscribe)
+        ? externalContextCreator.transformToResult(result)
+        : result;
+    };
+  }
+
+  /**
+   * Whether a pipe would run for a param of the handler: a global one, one
+   * bound to the class or the method, or one passed to a param decorator.
+   */
+  private hasPipes(
+    instance: object,
+    handler: Function,
+    params: { pipes?: unknown[] }[],
+  ): boolean {
+    const config = this.moduleRef.get(ApplicationConfig, { strict: false });
+    return (
+      config.getGlobalPipes().length > 0 ||
+      config.getGlobalRequestPipes().length > 0 ||
+      (Reflect.getMetadata(PIPES_METADATA, instance.constructor)?.length ?? 0) >
+        0 ||
+      (Reflect.getMetadata(PIPES_METADATA, handler)?.length ?? 0) > 0 ||
+      params.some((param) => (param.pipes?.length ?? 0) > 0)
+    );
   }
 
   /**
@@ -597,24 +698,7 @@ export class ResolversExplorerService extends BaseExplorerService {
       interceptors: boolean;
     },
   ): boolean {
-    if (
-      contextOptions?.guards ||
-      contextOptions?.filters ||
-      contextOptions?.interceptors
-    ) {
-      return false;
-    }
-
-    if (this.getFieldResolverMiddleware(instance, methodKey).length > 0) {
-      return false;
-    }
-
-    if (this.hasGlobalFieldMiddleware === null) {
-      const globalMiddleware =
-        this.gqlOptions?.buildSchemaOptions?.fieldMiddleware;
-      this.hasGlobalFieldMiddleware = (globalMiddleware?.length ?? 0) > 0;
-    }
-    if (this.hasGlobalFieldMiddleware) {
+    if (this.hasFieldResolverPipeline(instance, methodKey, contextOptions)) {
       return false;
     }
 
@@ -628,6 +712,38 @@ export class ResolversExplorerService extends BaseExplorerService {
     }
 
     return true;
+  }
+
+  /**
+   * Whether enhancers or field middleware run around the field resolver.
+   */
+  private hasFieldResolverPipeline(
+    instance: object,
+    methodKey: string,
+    contextOptions?: {
+      guards: boolean;
+      filters: boolean;
+      interceptors: boolean;
+    },
+  ): boolean {
+    if (
+      contextOptions?.guards ||
+      contextOptions?.filters ||
+      contextOptions?.interceptors
+    ) {
+      return true;
+    }
+
+    if (this.getFieldResolverMiddleware(instance, methodKey).length > 0) {
+      return true;
+    }
+
+    if (this.hasGlobalFieldMiddleware === null) {
+      const globalMiddleware =
+        this.gqlOptions?.buildSchemaOptions?.fieldMiddleware;
+      this.hasGlobalFieldMiddleware = (globalMiddleware?.length ?? 0) > 0;
+    }
+    return this.hasGlobalFieldMiddleware;
   }
 
   /**
