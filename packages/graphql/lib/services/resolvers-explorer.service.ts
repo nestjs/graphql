@@ -227,13 +227,14 @@ export class ResolversExplorerService extends BaseExplorerService {
 
       const resolverCallback = async (...args: any[]) => {
         let contextInstance: T;
+        let contextId: ContextId | undefined;
         try {
           const gqlContext = paramsFactory.exchangeKeyForValue(
             GqlParamtype.CONTEXT,
             undefined,
             args,
           );
-          const contextId = this.getContextId(gqlContext);
+          contextId = this.getContextId(gqlContext);
           this.registerContextProvider(gqlContext, contextId);
           contextInstance = await this.injector.loadPerContext(
             instance,
@@ -266,15 +267,30 @@ export class ResolversExplorerService extends BaseExplorerService {
           // dependencies) could not be instantiated: route the error through
           // the filters bound to the resolver, like the HTTP router does.
           const handler = prototype[resolver.methodName];
-          if (creationErrorHandler === undefined) {
-            creationErrorHandler = this.createCreationErrorHandler(
+          let exceptionsHandler: ExternalExceptionsHandler | null;
+          if (contextId && this.hasNonStaticFilters(wrapper)) {
+            // Those filters only exist for the request: build the handler
+            // for its context
+            await this.loadFiltersPerContext(wrapper, contextId);
+            exceptionsHandler = this.createCreationErrorHandler(
               instance,
               handler,
               moduleRef,
               wrapper,
+              contextId,
             );
+          } else {
+            if (creationErrorHandler === undefined) {
+              creationErrorHandler = this.createCreationErrorHandler(
+                instance,
+                handler,
+                moduleRef,
+                wrapper,
+              );
+            }
+            exceptionsHandler = creationErrorHandler;
           }
-          if (!creationErrorHandler) {
+          if (!exceptionsHandler) {
             throw err;
           }
           const host = new ExecutionContextHost(
@@ -283,7 +299,7 @@ export class ResolversExplorerService extends BaseExplorerService {
             handler,
           );
           host.setType('graphql');
-          return creationErrorHandler.next(err, host);
+          return exceptionsHandler.next(err, host);
         }
       };
       const wrappedCallback = this.withMappedArgs(resolverCallback, mapArgs);
@@ -488,6 +504,10 @@ export class ResolversExplorerService extends BaseExplorerService {
    * before the filter-wrapped callback exists. Mirrors the HTTP router
    * (`RouterExplorer#createRequestScopedHandler` in `@nestjs/core`).
    *
+   * The handler is built for the static context, unless the filters of the
+   * resolver are not all static: these are then only instantiated for a
+   * request, so the handler is built for the context of the request.
+   *
    * `ExternalContextCreator` does not expose its exception filter context, so
    * it is reached through a private field. Returns `null` (the error is then
    * rethrown as is) if that field is missing or has an unexpected shape.
@@ -497,6 +517,7 @@ export class ResolversExplorerService extends BaseExplorerService {
     handler: (...args: any[]) => any,
     moduleRef: Module,
     wrapper: InstanceWrapper,
+    contextId: ContextId = STATIC_CONTEXT,
   ): ExternalExceptionsHandler | null {
     const filtersContext: ExternalExceptionFilterContext | undefined =
       this.externalContextCreator['filtersContextCreator'];
@@ -507,12 +528,47 @@ export class ResolversExplorerService extends BaseExplorerService {
       instance,
       handler,
       moduleRef.token,
-      STATIC_CONTEXT,
+      contextId,
       wrapper.id,
     );
     return typeof exceptionsHandler?.next === 'function'
       ? exceptionsHandler
       : null;
+  }
+
+  /**
+   * Whether an exception filter bound to the provider (with `@UseFilters()`
+   * or as a request-scoped global filter) is request-scoped, transient, or
+   * depends on a request-scoped provider. In the static context, such a
+   * filter is a placeholder that is left out.
+   */
+  private hasNonStaticFilters(wrapper: InstanceWrapper): boolean {
+    return (wrapper.getEnhancersMetadata() ?? []).some(
+      (enhancer) =>
+        enhancer.subtype === 'filter' &&
+        (!enhancer.isDependencyTreeStatic() || enhancer.isTransient),
+    );
+  }
+
+  /**
+   * "loadPerContext()" loads the enhancers of a provider after the provider
+   * itself, so the filters of a request whose provider could not be
+   * instantiated may not exist yet. They are loaded one by one: a filter
+   * that cannot be instantiated either (e.g., a filter that depends on the
+   * provider that just failed) is then left out by the filter context.
+   */
+  private async loadFiltersPerContext(
+    wrapper: InstanceWrapper,
+    contextId: ContextId,
+  ) {
+    const filters = (wrapper.getEnhancersMetadata() ?? []).filter(
+      (enhancer) => enhancer.subtype === 'filter',
+    );
+    await Promise.allSettled(
+      filters.map((filter) =>
+        this.injector.loadInjectable(filter, filter.host, contextId, wrapper),
+      ),
+    );
   }
 
   private registerContextProvider<T = any>(request: T, contextId: ContextId) {
