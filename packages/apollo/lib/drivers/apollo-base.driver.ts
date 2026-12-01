@@ -512,6 +512,22 @@ export abstract class ApolloBaseDriver<
     // `ResolverDecoratorHost` so that consumers can instrument (and measure)
     // the entire lifecycle of a single GraphQL operation.
     const resolverDecoratorHost = () => this.resolverDecoratorHost;
+    // The "request end" hook of each operation whose "request start" hook
+    // completed, until it is called. Removed before the call, so that it is
+    // called once whichever of the events below comes first.
+    const pendingEndHooks = new WeakMap<
+      object,
+      (endRequestContext: any, errors?: readonly GraphQLError[]) => void
+    >();
+    const endRequest = (
+      requestContext: object,
+      endRequestContext: any,
+      errors?: readonly GraphQLError[],
+    ) => {
+      const endHook = pendingEndHooks.get(requestContext);
+      pendingEndHooks.delete(requestContext);
+      endHook?.(endRequestContext, errors);
+    };
 
     return {
       async requestDidStart(requestContext: any) {
@@ -529,6 +545,16 @@ export abstract class ApolloBaseDriver<
         // A failing start hook fails the operation instead of being ignored
         const state = await host.onRequestStart(hookContext);
 
+        pendingEndHooks.set(requestContext, (endRequestContext, errors) =>
+          host.onRequestEnd({
+            ...hookContext,
+            operationName:
+              endRequestContext.operationName ?? hookContext.operationName,
+            errors,
+            state,
+          }),
+        );
+
         return {
           async willSendResponse(endRequestContext: any) {
             const body = endRequestContext.response?.body;
@@ -536,15 +562,29 @@ export abstract class ApolloBaseDriver<
               endRequestContext.errors ??
               (body?.kind === 'single' ? body.singleResult?.errors : undefined);
 
-            host.onRequestEnd({
-              ...hookContext,
-              operationName:
-                endRequestContext.operationName ?? hookContext.operationName,
-              errors,
-              state,
-            });
+            endRequest(requestContext, endRequestContext, errors);
           },
         };
+      },
+      // Apollo Server does not call "willSendResponse" when processing an
+      // operation fails with an error it does not expect (thrown by the
+      // persisted queries cache or by a plugin, for instance): it reports the
+      // error here, and the operation ends here as well.
+      async unexpectedErrorProcessingRequest({ requestContext, error }: any) {
+        const errors = [
+          error instanceof GraphQLError
+            ? error
+            : new GraphQLError(error?.message ?? String(error), {
+                originalError: error instanceof Error ? error : undefined,
+              }),
+        ];
+        try {
+          endRequest(requestContext, requestContext, errors);
+        } catch (err) {
+          // Apollo Server answers "Internal server error" already: rethrown,
+          // the error of the hook would be sent to the client in its place
+          requestContext.logger?.error(`The "request end" hook failed: ${err}`);
+        }
       },
     };
   }

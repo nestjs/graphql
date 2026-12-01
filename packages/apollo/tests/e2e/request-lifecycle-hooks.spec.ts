@@ -1,8 +1,11 @@
-import { INestApplication } from '@nestjs/common';
-import { ResolverDecoratorHost } from '@nestjs/graphql';
+import { INestApplication, Module } from '@nestjs/common';
+import { GraphQLModule, ResolverDecoratorHost } from '@nestjs/graphql';
 import { Test } from '@nestjs/testing';
+import { join } from 'path';
 import request from 'supertest';
+import { ApolloDriver, ApolloDriverConfig } from '../../lib/index.js';
 import { ApplicationModule } from '../graphql/app.module';
+import { CatsModule } from '../graphql/cats/cats.module.js';
 
 describe('Request lifecycle hooks', () => {
   let app: INestApplication;
@@ -91,7 +94,136 @@ describe('Request lifecycle hooks', () => {
     expect(response.body.errors?.length).toBeGreaterThan(0);
   });
 
+  describe('when the operation fails unexpectedly', () => {
+    // Not a string: the lookup in the persisted queries cache throws
+    const persistedQuery = { version: 1, sha256Hash: { toString: 1 } };
+
+    it('should call the end hook', async () => {
+      await request(app.getHttpServer())
+        .post('/graphql')
+        .send({ extensions: { persistedQuery } })
+        .expect(500);
+
+      expect(startCalls.length).toEqual(1);
+      expect(endCalls.length).toEqual(1);
+      expect(endCalls[0].errors?.length).toEqual(1);
+      expect(endCalls[0].state).toEqual({ startedAt: 1 });
+    });
+
+    it('should not expose the error of a failing end hook', async () => {
+      const resolverDecoratorHost = app.get(ResolverDecoratorHost);
+      resolverDecoratorHost.setOnRequestEndHook((ctx) => {
+        endCalls.push(ctx);
+        throw new Error('hook failed');
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/graphql')
+        .send({ extensions: { persistedQuery } })
+        .expect(500);
+
+      expect(endCalls.length).toEqual(1);
+      expect(response.body.errors[0].message).toEqual('Internal server error');
+    });
+  });
+
   afterEach(async () => {
     await app.close();
+  });
+});
+
+describe('Request lifecycle hooks (failing plugin)', () => {
+  const failWith = {
+    didResolveSource: undefined as string | undefined,
+    willSendResponse: undefined as string | undefined,
+  };
+
+  @Module({
+    imports: [
+      CatsModule,
+      GraphQLModule.forRoot<ApolloDriverConfig>({
+        driver: ApolloDriver,
+        typePaths: [
+          join(import.meta.dirname, '..', 'graphql', '**', '*.graphql'),
+        ],
+        plugins: [
+          {
+            async requestDidStart() {
+              return {
+                async didResolveSource() {
+                  if (failWith.didResolveSource) {
+                    throw new Error(failWith.didResolveSource);
+                  }
+                },
+                async willSendResponse() {
+                  if (failWith.willSendResponse) {
+                    throw new Error(failWith.willSendResponse);
+                  }
+                },
+              };
+            },
+          },
+        ],
+      }),
+    ],
+  })
+  class FailingPluginModule {}
+
+  let app: INestApplication;
+  let startCalls: any[];
+  let endCalls: any[];
+
+  beforeEach(async () => {
+    startCalls = [];
+    endCalls = [];
+    failWith.didResolveSource = undefined;
+    failWith.willSendResponse = undefined;
+
+    const module = await Test.createTestingModule({
+      imports: [FailingPluginModule],
+    }).compile();
+
+    app = module.createNestApplication();
+
+    const resolverDecoratorHost = app.get(ResolverDecoratorHost);
+    resolverDecoratorHost.setOnRequestStartHook((ctx) => {
+      startCalls.push(ctx);
+      return { startedAt: 3 };
+    });
+    resolverDecoratorHost.setOnRequestEndHook((ctx) => {
+      endCalls.push(ctx);
+    });
+
+    await app.init();
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  it('should call the end hook once when another plugin fails the operation', async () => {
+    failWith.didResolveSource = 'plugin failed';
+
+    await request(app.getHttpServer())
+      .post('/graphql')
+      .send({ query: '{ getCats { id } }' })
+      .expect(500);
+
+    expect(startCalls.length).toEqual(1);
+    expect(endCalls.length).toEqual(1);
+    expect(endCalls[0].errors?.[0].message).toEqual('plugin failed');
+    expect(endCalls[0].state).toEqual({ startedAt: 3 });
+  });
+
+  it('should call the end hook once when sending the response fails', async () => {
+    failWith.willSendResponse = 'plugin failed';
+
+    await request(app.getHttpServer())
+      .post('/graphql')
+      .send({ query: '{ getCats { id } }' })
+      .expect(500);
+
+    expect(startCalls.length).toEqual(1);
+    expect(endCalls.length).toEqual(1);
   });
 });
