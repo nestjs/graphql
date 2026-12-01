@@ -9,6 +9,8 @@ import {
   ApolloFederationDriver,
 } from '../../lib/index.js';
 
+const INTERNAL_MESSAGE = 'connection to db-internal.local:5432 refused';
+
 @Resolver()
 class AppResolver {
   @Query(() => String)
@@ -45,16 +47,26 @@ describe.each([
   let app: INestApplication;
   let url: string;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     vi.stubEnv('NODE_ENV', 'development');
+    // graphql-ws logs the errors that close a socket
     vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
 
+  afterEach(async () => {
+    await app.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  const createApp = async (options: Partial<ApolloDriverConfig> = {}) => {
     @Module({
       imports: [
         GraphQLModule.forRoot<ApolloDriverConfig>({
           driver,
           autoSchemaFile: true,
           subscriptions: { 'graphql-ws': true },
+          ...options,
         }),
       ],
       providers: [AppResolver],
@@ -68,22 +80,45 @@ describe.each([
     app = module.createNestApplication();
     await app.listen(0, '127.0.0.1');
     url = `ws://127.0.0.1:${app.getHttpServer().address().port}/graphql`;
+  };
+
+  const subscribe = (query: string) => ({
+    id: '1',
+    type: 'subscribe',
+    payload: { query },
   });
 
-  afterEach(async () => {
-    await app.close();
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
+  // Fails outside of execution, so graphql-ws closes the socket
+  const failingContext = () => {
+    throw new Error(INTERNAL_MESSAGE);
+  };
+
+  it('should not send the error message as the close reason when "nodeEnv" is "production"', async () => {
+    await createApp({ nodeEnv: 'production', context: failingContext });
+
+    expect(await closeAfter(url, subscribe('{ hello }'))).toEqual({
+      code: 4500,
+      reason: 'Internal server error',
+    });
+  });
+
+  it('should send the error message as the close reason outside of production', async () => {
+    await createApp({ context: failingContext });
+
+    expect(await closeAfter(url, subscribe('{ hello }'))).toEqual({
+      code: 4500,
+      reason: INTERNAL_MESSAGE,
+    });
   });
 
   it('should close with a reason of at most 123 bytes when the error message is longer in UTF-8', async () => {
     // A syntax error echoes the string: under 124 characters, over 123 bytes,
     // and the 123rd byte falls inside an "é"
-    const { code, reason } = await closeAfter(url, {
-      id: '1',
-      type: 'subscribe',
-      payload: { query: `{ "a${'é'.repeat(70)}" }` },
-    });
+    await createApp();
+    const { code, reason } = await closeAfter(
+      url,
+      subscribe(`{ "a${'é'.repeat(70)}" }`),
+    );
 
     expect(code).toBe(4500);
     expect(reason).toBe(

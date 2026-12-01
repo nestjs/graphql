@@ -53,6 +53,19 @@ describe('ApolloDriver graphql-ws subscription config', () => {
     expect(refuses({ nodeEnv: 'development' })).toBe(false);
   });
 
+  it('should withhold the close reason in production, resolved as Apollo Server does', () => {
+    const isProd = (options: Partial<ApolloDriverConfig>) =>
+      getConfig({ subscriptions: { 'graphql-ws': {} }, ...options }).isProd;
+
+    expect(isProd({})).toBeUndefined();
+    expect(isProd({ nodeEnv: 'production' })).toBe(true);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(isProd({})).toBe(true);
+    // Left to graphql-ws, which withholds it whenever NODE_ENV is production
+    expect(isProd({ nodeEnv: 'development' })).toBeUndefined();
+  });
+
   it('should refuse introspection after a custom "validate", and keep its errors', () => {
     const customError = new GraphQLError('custom');
     const customValidate = vi.fn((_schema, document) =>

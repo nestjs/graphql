@@ -44,6 +44,11 @@ export interface ApolloDriverConfig
    * and `@Plugin()` providers) and Apollo Server's other request settings
    * (e.g. `maxRecursiveSelections`) do not. Don't rely on a plugin for checks
    * that WebSocket clients must not get around.
+   *
+   * An error thrown outside of execution (e.g. by `context` or by a
+   * graphql-ws hook) closes the socket with the code 4500. Its message is
+   * the close reason unless the environment (`nodeEnv`, else `NODE_ENV`) is
+   * production; then the reason is "Internal server error".
    */
   subscriptions?: SubscriptionConfig;
 

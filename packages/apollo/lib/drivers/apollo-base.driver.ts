@@ -40,6 +40,7 @@ import { createAsyncIterator } from '../utils/async-iterator.util.js';
  * not declare but that are forwarded to graphql-ws all the same.
  */
 type GraphQLWsServerConfig = GraphQLWsSubscriptionsConfig & {
+  isProd?: boolean;
   validate?: (
     schema: GraphQLSchema,
     document: DocumentNode,
@@ -210,6 +211,7 @@ export abstract class ApolloBaseDriver<
     return {
       ...subscriptions,
       'graphql-ws': {
+        ...this.createGraphQLWsCloseReasonMasking(options),
         ...graphqlWsConfig,
         ...this.createGraphQLWsValidation(
           this.isIntrospectionEnabled(options),
@@ -231,6 +233,21 @@ export abstract class ApolloBaseDriver<
   private isIntrospectionEnabled(options: ApolloDriverConfig): boolean {
     const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? '';
     return options.introspection ?? nodeEnv !== 'production';
+  }
+
+  /**
+   * An error thrown outside of execution (e.g. by "context" or by a graphql-ws
+   * hook) closes the socket. graphql-ws sends its message as the close reason
+   * unless "isProd" is set, which it otherwise reads from "NODE_ENV" alone.
+   * Withhold it in production as Apollo Server resolves it: "nodeEnv", else
+   * "NODE_ENV". Only ever hides more than graphql-ws would by itself, and an
+   * "isProd" set in the "graphql-ws" configuration takes precedence.
+   */
+  private createGraphQLWsCloseReasonMasking(
+    options: ApolloDriverConfig,
+  ): GraphQLWsServerConfig {
+    const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+    return nodeEnv === 'production' ? { isProd: true } : {};
   }
 
   private createGraphQLWsValidation(
