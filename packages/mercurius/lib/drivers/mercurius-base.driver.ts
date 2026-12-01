@@ -1,6 +1,7 @@
 import { isFunction } from '@nestjs/common/utils/shared.utils.js';
 import { AbstractGraphQLDriver, GqlModuleOptions } from '@nestjs/graphql';
 import { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import { NoSchemaIntrospectionCustomRule, validate } from 'graphql';
 import { IncomingMessage, Server, ServerResponse } from 'http';
 import { createAsyncIterator } from '../utils/async-iterator.util.js';
 
@@ -25,7 +26,56 @@ export abstract class MercuriusBaseDriver<
   public async mergeDefaultOptions(options: T): Promise<T> {
     options = await super.mergeDefaultOptions(options);
     this.wrapContextResolver(options);
+    this.applyIntrospectionOption(options);
     return options;
+  }
+
+  /**
+   * Registered by the drivers once Mercurius is: it hands the subscriptions
+   * received over WebSocket to graphql-js without validating them, so the
+   * rule "applyIntrospectionOption" adds never sees them.
+   */
+  protected refuseSubscriptionIntrospection(app: FastifyInstance, options: T) {
+    if (this.isIntrospectionEnabled(options)) {
+      return;
+    }
+    app.graphql.addHook(
+      'preSubscriptionExecution',
+      async (schema, document) => {
+        const [error] = validate(schema, document, [
+          NoSchemaIntrospectionCustomRule,
+        ]);
+        if (error) {
+          throw error;
+        }
+      },
+    );
+  }
+
+  /**
+   * Mercurius has no "introspection" option: introspection is refused
+   * through a validation rule, added to the "validationRules" when the option
+   * is `false`.
+   */
+  private applyIntrospectionOption(options: Record<string, any>) {
+    if (this.isIntrospectionEnabled(options)) {
+      return;
+    }
+    const { validationRules } = options;
+    options.validationRules = isFunction(validationRules)
+      ? (...args: unknown[]) => [
+          ...(validationRules(...args) || []),
+          NoSchemaIntrospectionCustomRule,
+        ]
+      : [...(validationRules || []), NoSchemaIntrospectionCustomRule];
+  }
+
+  /**
+   * Unlike Apollo Server, Mercurius serves introspection in production too,
+   * so only an explicit `false` disables it.
+   */
+  private isIntrospectionEnabled(options: Record<string, any>): boolean {
+    return options.introspection !== false;
   }
 
   public subscriptionWithFilter(

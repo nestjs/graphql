@@ -47,6 +47,7 @@ export class MercuriusGatewayDriver extends MercuriusBaseDriver<MercuriusGateway
     await app.register(mercuriusGateway.default ?? mercuriusGateway, {
       ...mercuriusOptions,
     });
+    this.refuseSubscriptionIntrospection(app, options);
     await registerMercuriusPlugin(app, plugins);
     registerMercuriusHooks(app, hooks, 'graphqlGateway');
     registerMercuriusRequestHooks(app, this.resolverDecoratorHost);

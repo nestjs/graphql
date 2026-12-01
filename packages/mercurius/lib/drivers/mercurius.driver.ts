@@ -71,6 +71,7 @@ export class MercuriusDriver extends MercuriusBaseDriver<MercuriusDriverConfig> 
     });
     this.connectLoaderResolvers(app);
     this.rejectSubscriptionOperations(app);
+    this.refuseSubscriptionIntrospection(app, mercuriusOptions);
     await registerMercuriusPlugin(app, plugins);
     registerMercuriusHooks(app, hooks);
     registerMercuriusRequestHooks(app, this.resolverDecoratorHost);
