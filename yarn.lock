@@ -127,10 +127,10 @@
     "@apollo/utils.createhash" "^3.0.0"
     "@apollo/utils.keyvaluecache" "^4.0.0"
 
-"@apollo/server@5.5.2":
-  version "5.5.2"
-  resolved "https://registry.yarnpkg.com/@apollo/server/-/server-5.5.2.tgz#1eff668bf0b8c38cf1e4b9f9ef9ed103a1c798cf"
-  integrity sha512-VTEEQdI2T6L5h9DFe/Bh75EBnGabqdFvYYbLjGwJ2G2kKik5gWINBpkK6vLfEwBaSgL2mBjd1o9GDBn+xde/AQ==
+"@apollo/server@5.5.3":
+  version "5.5.3"
+  resolved "https://registry.yarnpkg.com/@apollo/server/-/server-5.5.3.tgz#652868f649a298dfc0138edc5aa64ed58aee35fe"
+  integrity sha512-W2wAcSwR/Ez3H0ROwvUG7m/2J4sUiIpZyu7bUgpWZJiOQQ9hYNSTLv7VnQ0yIg9dAPc33toON8syacGkpNEXPA==
   dependencies:
     "@apollo/cache-control-types" "^1.0.3"
     "@apollo/server-gateway-interface" "^2.0.0"
