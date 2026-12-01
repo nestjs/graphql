@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing';
-import { graphql, GraphQLSchema } from 'graphql';
+import { graphql, GraphQLInterfaceType, GraphQLSchema } from 'graphql';
 import {
   createUnionType,
   Field,
@@ -40,8 +40,18 @@ class ClassifiedDocument extends Document {
 @ObjectType({ implements: () => [Node] })
 class TopSecretDocument extends ClassifiedDocument {}
 
-// Not referenced by any field, so it is not part of the schema.
+// Referenced by no field: they are part of the schema as implementations of
+// `Node`, which they inherit from their parent class.
 @ObjectType()
+class SealedDocument extends Document {
+  @Field({ middleware: [requireClearance] })
+  declare content: string;
+}
+
+@ObjectType()
+class ArchivedDocument extends SealedDocument {}
+
+// Not an object type, so it is not part of the schema.
 class DraftDocument extends Document {}
 
 const ParentFirst = createUnionType({
@@ -113,6 +123,36 @@ describe('Default resolveType of code-first abstract types', () => {
 
       expect(result.errors).toBeUndefined();
       expect(result.data).toEqual({ node: { __typename: typename, content } });
+    },
+  );
+
+  it.each([
+    ['SealedDocument', SealedDocument],
+    ['ArchivedDocument', ArchivedDocument],
+  ])(
+    'should add a class that inherits the interface from its parent class to the schema (%s)',
+    async (typename, type) => {
+      const possibleTypes = schema
+        .getPossibleTypes(schema.getType('Node') as GraphQLInterfaceType)
+        .map(({ name }) => name);
+      expect(possibleTypes).toContain(typename);
+
+      const result = await graphql({
+        schema,
+        source: `{
+          node {
+            __typename
+            ... on Document { content }
+            ... on ${typename} { content }
+          }
+        }`,
+        rootValue: { node: () => create(type) },
+      });
+
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        node: { __typename: typename, content: 'redacted' },
+      });
     },
   );
 
