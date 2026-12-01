@@ -1,4 +1,6 @@
+import { MODULE_METADATA } from '@nestjs/common/constants.js';
 import { ContextIdFactory } from '@nestjs/core';
+import type { NestContainer } from '@nestjs/core/injector/container.js';
 import {
   ContextId,
   InstanceWrapper,
@@ -22,7 +24,9 @@ export class BaseExplorerService {
   /**
    * @param skipGlobalImports whether to leave out the global modules that the
    * included modules (or their imports) only see because they are global:
-   * Nest adds every global module to the imports of every other module.
+   * Nest adds every global module to the imports of every other module. A
+   * global module that one of them lists in its own "imports" is kept, like
+   * any other module it imports.
    */
   getModules(
     modulesContainer: Map<string, Module> | undefined,
@@ -45,8 +49,14 @@ export class BaseExplorerService {
       const moduleRef = toCheck.pop();
       if (!modulesToInclude.includes(moduleRef)) {
         modulesToInclude.push(moduleRef);
+        const declaredImports = skipGlobalImports
+          ? this.getDeclaredImports(moduleRef)
+          : undefined;
         for (const importedModuleRef of moduleRef.imports) {
-          if (!(skipGlobalImports && importedModuleRef.isGlobal)) {
+          if (
+            !(skipGlobalImports && importedModuleRef.isGlobal) ||
+            declaredImports.has(importedModuleRef.metatype)
+          ) {
             toCheck.push(importedModuleRef);
           }
         }
@@ -54,6 +64,31 @@ export class BaseExplorerService {
     }
 
     return modulesToInclude;
+  }
+
+  /**
+   * Returns the classes of the modules that a module lists in its own
+   * "imports", in the `@Module()` decorator or as a dynamic module: the
+   * "imports" of a module reference do not tell them apart from the global
+   * modules that Nest bound to it. An import given as a promise of a dynamic
+   * module cannot be read synchronously, and is not returned.
+   */
+  private getDeclaredImports(moduleRef: Module): Set<Function> {
+    // The metadata of a dynamic module is kept by the container, which the
+    // module reference does not expose: it is reached through a private field
+    const container: NestContainer | undefined = moduleRef['container'];
+    const declaredImports: unknown[] = [
+      ...(Reflect.getMetadata(MODULE_METADATA.IMPORTS, moduleRef.metatype) ??
+        []),
+      ...(container?.getDynamicMetadataByToken?.(moduleRef.token)?.imports ??
+        []),
+    ];
+    return new Set(
+      declaredImports.map((declared: any) => {
+        const related = declared?.forwardRef ? declared.forwardRef() : declared;
+        return related?.module ?? related;
+      }),
+    );
   }
 
   includeWhitelisted(

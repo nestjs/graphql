@@ -1,3 +1,4 @@
+import { forwardRef, Module } from '@nestjs/common';
 import { ContextIdFactory } from '@nestjs/core';
 import { REQUEST_CONTEXT_ID } from '@nestjs/core/router/request/request-constants.js';
 import {
@@ -163,6 +164,56 @@ describe('BaseExplorerService', () => {
       ).toEqual(expect.arrayContaining([catalog, shared, audit]));
       expect(service.getModules(container, [CatalogModule])).toEqual(
         expect.arrayContaining([catalog, shared, audit]),
+      );
+    });
+
+    it('should keep the global modules an included module imports itself', () => {
+      class PricingModule {}
+      class StockModule {}
+      class TaxModule {}
+      class CurrencyModule {}
+      @Module({ imports: [CurrencyModule] })
+      class RatesModule {}
+      @Module({
+        imports: [
+          PricingModule,
+          forwardRef(() => StockModule),
+          { module: TaxModule, global: true },
+        ],
+      })
+      class StoreModule {}
+
+      const pricing = createModule(PricingModule, true);
+      const stock = createModule(StockModule, true);
+      const tax = createModule(TaxModule, true);
+      const currency = createModule(CurrencyModule, true);
+      const rates = createModule(RatesModule, true);
+      const audit = createModule(AuditModule, true);
+      const store = createModule(StoreModule);
+      // "RatesModule" is imported by the dynamic module "StoreModule" is
+      // registered as: Nest keeps that metadata in the container
+      store.token = 'store';
+      store.container = {
+        getDynamicMetadataByToken: (token: string) =>
+          token === 'store' ? { imports: [RatesModule] } : undefined,
+      };
+      const globals = [pricing, stock, tax, currency, rates, audit];
+      for (const moduleRef of [store, ...globals]) {
+        for (const globalModuleRef of globals) {
+          if (globalModuleRef !== moduleRef) {
+            moduleRef.imports.add(globalModuleRef);
+          }
+        }
+      }
+      const container = new Map<string, any>([
+        ['store', store],
+        ...globals.map((moduleRef, index) => [`${index}`, moduleRef] as const),
+      ]);
+
+      const modules = service.getModules(container, [StoreModule], true);
+      expect(modules).toHaveLength(6);
+      expect(modules).toEqual(
+        expect.arrayContaining([store, pricing, stock, tax, rates, currency]),
       );
     });
   });
