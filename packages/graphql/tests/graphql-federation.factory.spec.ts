@@ -246,6 +246,78 @@ describe('GraphQLFederationFactory', () => {
           'Invoice',
         );
       });
+
+      it.each(['Node & PrivateNode', 'PrivateNode & Node'])(
+        'should inherit the reference resolver of the most specific interface (implements %s)',
+        async (interfaces) => {
+          const resolveReference = vi.fn();
+
+          resolverExplorer.explore.mockReturnValueOnce({
+            Node: { __resolveReference: vi.fn() },
+            PrivateNode: { __resolveReference: resolveReference },
+          });
+          scalarExplorer.explore.mockReturnValueOnce([]);
+
+          const schema = await graphqlFederationFactory.generateSchema({
+            inheritResolversFromInterfaces: true,
+            typeDefs: `
+              interface Node @key(fields: "id") { id: ID! }
+              interface PrivateNode implements Node @key(fields: "id") { id: ID! }
+              type Invoice implements ${interfaces} @key(fields: "id") { id: ID! }
+              type Query { invoice: Invoice }
+            `,
+          });
+          const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+          expect(
+            (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+          ).toBe(resolveReference);
+        },
+      );
+
+      it('should keep the own reference resolver of a type', async () => {
+        const resolveReference = vi.fn();
+
+        resolverExplorer.explore.mockReturnValueOnce({
+          PrivateNode: { __resolveReference: vi.fn() },
+          Invoice: { __resolveReference: resolveReference },
+        });
+        scalarExplorer.explore.mockReturnValueOnce([]);
+
+        const schema = await graphqlFederationFactory.generateSchema({
+          inheritResolversFromInterfaces: true,
+          typeDefs: `
+            interface PrivateNode @key(fields: "id") { id: ID! }
+            type Invoice implements PrivateNode @key(fields: "id") { id: ID! }
+            type Query { invoice: Invoice }
+          `,
+        });
+        const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+        expect(
+          (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+        ).toBe(resolveReference);
+      });
+    });
+
+    it('should not inherit the reference resolver of an interface without "inheritResolversFromInterfaces"', async () => {
+      resolverExplorer.explore.mockReturnValueOnce({
+        PrivateNode: { __resolveReference: vi.fn() },
+      });
+      scalarExplorer.explore.mockReturnValueOnce([]);
+
+      const schema = await graphqlFederationFactory.generateSchema({
+        typeDefs: `
+          interface PrivateNode @key(fields: "id") { id: ID! }
+          type Invoice implements PrivateNode @key(fields: "id") { id: ID! }
+          type Query { invoice: Invoice }
+        `,
+      });
+      const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+      expect(
+        (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+      ).toBeUndefined();
     });
 
     it('should warn that the "directiveResolvers" option is ignored', async () => {

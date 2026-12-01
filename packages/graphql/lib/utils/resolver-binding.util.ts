@@ -9,7 +9,10 @@ import {
   isObjectType,
 } from 'graphql';
 import { getUseFieldMiddleware } from '../decorators/use-field-middleware.decorator.js';
-import { FIELD_RESOLVER_COMPOSITION_METADATA } from '../graphql.constants.js';
+import {
+  FIELD_RESOLVER_COMPOSITION_METADATA,
+  RESOLVER_REFERENCE_KEY,
+} from '../graphql.constants.js';
 import { FieldMiddleware } from '../interfaces/index.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { ObjectTypeMetadata } from '../schema-builder/metadata/object-type.metadata.js';
@@ -77,31 +80,8 @@ export function createFieldResolverBinder({
   const isResolverOnlyField = (field: PropertyMetadata) =>
     resolverOnlyFields.typeFns.has(field.typeFn);
 
-  /**
-   * The supertypes of a type are the interfaces it implements and the
-   * (object or interface) type its class extends
-   */
-  const getSupertypes = (typeName: string): string[] => {
-    const type = getType(typeName);
-    if (!isObjectType(type) && !isInterfaceType(type)) {
-      return [];
-    }
-    const supertypes = type.getInterfaces().map(({ name }) => name);
-    // A concrete parent class must be the class behind the schema's type of
-    // that name. An abstract one generates no type: its resolvers are
-    // registered under its name, so it is accepted by name.
-    const parentMetadata = getParentTypeMetadata(
-      getTypeMetadata(type),
-      ({ name, target, isAbstract }) =>
-        isAbstract ? !!getType(name) : getTypeTarget(getType(name)) === target,
-    );
-    if (parentMetadata) {
-      supertypes.push(parentMetadata.name);
-    }
-    return supertypes;
-  };
   const findResolverHost = createResolverHostLookup(
-    getSupertypes,
+    createSupertypesLookup(getType),
     (typeName, fieldName) =>
       hasOwnResolver(resolvers, typeName, fieldName) &&
       !!getExecutableResolve(typeName, fieldName),
@@ -188,6 +168,64 @@ export function createFieldResolverBinder({
       }
     },
   };
+}
+
+/**
+ * Returns a function that lists the supertypes of a type of a code-first
+ * schema: the interfaces it implements and the (object or interface) type
+ * its class extends.
+ */
+export function createSupertypesLookup(
+  getType: (typeName: string) => GraphQLNamedType | undefined,
+) {
+  return (typeName: string): string[] => {
+    const type = getType(typeName);
+    if (!isObjectType(type) && !isInterfaceType(type)) {
+      return [];
+    }
+    const supertypes = type.getInterfaces().map(({ name }) => name);
+    // A concrete parent class must be the class behind the schema's type of
+    // that name. An abstract one generates no type: its resolvers are
+    // registered under its name, so it is accepted by name.
+    const parentMetadata = getParentTypeMetadata(
+      getTypeMetadata(type),
+      ({ name, target, isAbstract }) =>
+        isAbstract ? !!getType(name) : getTypeTarget(getType(name)) === target,
+    );
+    if (parentMetadata) {
+      supertypes.push(parentMetadata.name);
+    }
+    return supertypes;
+  };
+}
+
+/**
+ * Returns the reference resolvers ("__resolveReference") that object types
+ * which declare none inherit, by type name: the one of their most specific
+ * supertype, looked up the same way as the field resolvers they inherit.
+ * Without it, "@apollo/subgraph" would hand the representation sent by the
+ * client to those field resolvers, without running the reference resolver
+ * (and its guards).
+ */
+export function getInheritedReferenceResolvers(
+  resolvers: IResolvers,
+  objectTypeNames: Iterable<string>,
+  getSupertypes: (typeName: string) => string[],
+): Record<string, unknown> {
+  const findResolverHost = createResolverHostLookup(
+    getSupertypes,
+    (typeName, key) => hasOwnResolver(resolvers, typeName, key),
+  );
+  const inherited: Record<string, unknown> = {};
+  for (const typeName of objectTypeNames) {
+    const hostName = findResolverHost(typeName, RESOLVER_REFERENCE_KEY);
+    if (hostName && hostName !== typeName) {
+      inherited[typeName] = (resolvers[hostName] as Record<string, unknown>)[
+        RESOLVER_REFERENCE_KEY
+      ];
+    }
+  }
+  return inherited;
 }
 
 /**
