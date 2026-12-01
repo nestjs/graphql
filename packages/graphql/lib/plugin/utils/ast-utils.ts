@@ -411,7 +411,14 @@ export function safelyMergeObjects(
 ) {
   // if both of objects are ObjectLiterals, so merge property by property in compile time
   // if one or both of expressions not an object literal, produce rest spread and merge in runtime
-  if (ts.isObjectLiteralExpression(a) && ts.isObjectLiteralExpression(b)) {
+  // (a spread or a computed member has no static name to merge by, so it is merged in runtime as well)
+  if (
+    ts.isObjectLiteralExpression(a) &&
+    ts.isObjectLiteralExpression(b) &&
+    [...a.properties, ...b.properties].every(
+      (prop) => prop.name && !ts.isComputedPropertyName(prop.name),
+    )
+  ) {
     const aMap = a.properties.reduce((acc, prop) => {
       acc[(prop.name as ts.Identifier).text] = prop;
       return acc;

@@ -467,6 +467,50 @@ export class ClassA {
   });
 });
 
+describe('API model properties: spread and computed members in options', () => {
+  it('should amend Field decorator when its options contain a spread or a computed member', () => {
+    const source = `
+const sharedOptions = { description: 'Shared' };
+const key = 'description';
+
+enum Role {
+    Member = 'member',
+    Viewer = 'viewer',
+}
+
+@InputType()
+export class Model {
+   @Field({ ...sharedOptions })
+   role: Role;
+
+   @Field({ ...sharedOptions, nullable: true })
+   role1: Role;
+
+   @Field({ [key]: 'Computed' })
+   role2?: Role;
+}
+
+/** model description */
+@InputType({ ...sharedOptions })
+export class Model1 {}
+`;
+
+    const actual = transpile(source, { introspectComments: true });
+    expect(actual).toContain(
+      'Field(() => Role, { ...{}, ...{ ...sharedOptions } })',
+    );
+    expect(actual).toContain(
+      'Field(() => Role, { ...{}, ...{ ...sharedOptions, nullable: true } })',
+    );
+    expect(actual).toContain(
+      "Field(() => Role, { ...{ nullable: true }, ...{ [key]: 'Computed' } })",
+    );
+    expect(actual).toContain(
+      'InputType({ ...{ description: "model description" }, ...{ ...sharedOptions } })',
+    );
+  });
+});
+
 describe('API model properties: arrays of optional items', () => {
   it('should keep the array depth when the item type is a union with undefined', () => {
     const source = `
