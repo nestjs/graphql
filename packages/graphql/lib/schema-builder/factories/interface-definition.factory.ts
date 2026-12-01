@@ -77,7 +77,7 @@ export class InterfaceDefinitionFactory {
     const type = new GraphQLInterfaceType({
       name: metadata.name,
       description: metadata.description,
-      fields: this.generateFields(metadata, options),
+      fields: this.generateFields(metadata, options, getParentType),
       interfaces: this.generateInterfaces(metadata, getParentType),
       resolveType,
       /**
@@ -192,16 +192,12 @@ export class InterfaceDefinitionFactory {
   private generateFields(
     metadata: InterfaceMetadata,
     options: BuildSchemaOptions,
+    getParentType: () => GraphQLObjectType | GraphQLInterfaceType,
   ): () => GraphQLFieldConfigMap<any, any> {
     const prototype = Object.getPrototypeOf(metadata.target);
     metadata.properties.forEach(({ typeFn }) =>
       this.orphanedReferenceRegistry.addToRegistryIfOrphaned(typeFn()),
     );
-    const getParentType = () => {
-      const parentTypeDefinition =
-        this.typeDefinitionsStorage.getInterfaceByTarget(prototype);
-      return parentTypeDefinition ? parentTypeDefinition.type : undefined;
-    };
 
     return () => {
       let fields: GraphQLFieldConfigMap<any, any> = {};
@@ -211,6 +207,11 @@ export class InterfaceDefinitionFactory {
         properties = this.typeFieldsAccessor.getInterfaceProperties(
           metadata,
           getParentType(),
+          (target) =>
+            !!(
+              this.typeDefinitionsStorage.getObjectTypeByTarget(target) ||
+              this.typeDefinitionsStorage.getInterfaceByTarget(target)
+            ),
         );
       }
       properties = properties.concat(metadata.properties);

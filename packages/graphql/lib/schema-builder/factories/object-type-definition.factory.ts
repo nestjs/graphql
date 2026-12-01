@@ -118,6 +118,11 @@ export class ObjectTypeDefinitionFactory {
         properties = this.typeFieldsAccessor.getInterfaceProperties(
           metadata,
           getParentType(),
+          (target) =>
+            !!(
+              this.typeDefinitionsStorage.getObjectTypeByTarget(target) ||
+              this.typeDefinitionsStorage.getInterfaceByTarget(target)
+            ),
         );
       }
       properties = properties.concat(metadata.properties);

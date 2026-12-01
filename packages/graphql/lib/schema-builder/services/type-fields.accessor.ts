@@ -118,17 +118,36 @@ export class TypeFieldsAccessor {
    * that the declaration closest to the type comes last and wins. Interfaces
    * that the parent type already implements are skipped: their fields are
    * inherited with the parent's, which may declare them again.
+   *
+   * The fields that an interface inherits from the parent types of its class
+   * (e.g. an object type it extends) come first, for the fields that neither
+   * the type, its parent type nor the interfaces declare. `isSchemaType`
+   * tells which parent classes are types of the schema being generated.
    */
   getInterfaceProperties(
     metadata: ObjectTypeMetadata | InterfaceMetadata,
-    parent?: GraphQLInterfaceType | GraphQLObjectType,
+    parent: GraphQLInterfaceType | GraphQLObjectType | undefined,
+    isSchemaType: (target: Function) => boolean,
   ): PropertyMetadata[] {
     const inheritedInterfaces = new Set(
       (parent?.getInterfaces() ?? []).map(({ name }) => name),
     );
-    return this.getRecursiveInterfaces(metadata)
-      .filter(({ name }) => !inheritedInterfaces.has(name))
-      .flatMap(({ properties }) => properties ?? []);
+    const interfaces = this.getRecursiveInterfaces(metadata).filter(
+      ({ name }) => !inheritedInterfaces.has(name),
+    );
+    const properties = interfaces.flatMap(({ properties }) => properties ?? []);
+    const declaredFields = new Set([
+      ...Object.keys(parent?.getFields() ?? {}),
+      ...properties
+        .concat(metadata.properties ?? [])
+        .map(({ schemaName }) => schemaName),
+    ]);
+    const inheritedProperties = interfaces
+      .flatMap(({ target }) =>
+        this.getParentTypeProperties(target, isSchemaType),
+      )
+      .filter(({ schemaName }) => !declaredFields.has(schemaName));
+    return inheritedProperties.concat(properties);
   }
 
   /**
@@ -187,6 +206,29 @@ export class TypeFieldsAccessor {
     return getUseFieldMiddleware(field.target.prototype, field.name).concat(
       getUseFieldMiddleware(host.prototype, field.name),
     );
+  }
+
+  /**
+   * Returns the properties declared by the parent types of a class, the most
+   * distant first. The lookup stops at the first parent class that is not a
+   * type of the schema, as the parent lookup of the type factories does.
+   */
+  private getParentTypeProperties(
+    target: Function,
+    isSchemaType: (target: Function) => boolean,
+  ): PropertyMetadata[] {
+    const properties: PropertyMetadata[] = [];
+    for (
+      let parent = Object.getPrototypeOf(target);
+      parent?.prototype && isSchemaType(parent);
+      parent = Object.getPrototypeOf(parent)
+    ) {
+      const parentMetadata =
+        TypeMetadataStorage.getObjectTypeMetadataByTarget(parent) ??
+        TypeMetadataStorage.getInterfaceMetadataByTarget(parent);
+      properties.unshift(...(parentMetadata?.properties ?? []));
+    }
+    return properties;
   }
 
   private getRecursiveInterfaces(
