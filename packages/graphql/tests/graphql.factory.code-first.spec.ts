@@ -1,3 +1,4 @@
+import { makeExecutableSchema } from '@graphql-tools/schema';
 import { Test } from '@nestjs/testing';
 import { graphql, GraphQLSchema } from 'graphql';
 import { vi } from 'vitest';
@@ -5,6 +6,7 @@ import {
   Field,
   FIELD_RESOLVER_COMPOSITION_METADATA,
   FieldMiddleware,
+  GqlModuleOptions,
   GraphQLAstExplorer,
   GraphQLFactory,
   GraphQLSchemaBuilderModule,
@@ -152,5 +154,73 @@ describe('GraphQLFactory (code first)', () => {
     await expect(
       queryOverridden(createFieldResolver([handlerMiddleware], false)),
     ).resolves.toBe('model(global(handler(value)))');
+  });
+
+  /**
+   * Resolves "Item.overridden" through the "resolvers" or "schema" option
+   * rather than through a discovered field resolver.
+   */
+  async function queryWithOptions(
+    options: Pick<GqlModuleOptions, 'resolvers' | 'schema'>,
+    overridden?: Function,
+  ) {
+    resolverExplorer.explore.mockReturnValueOnce({
+      Query: { item: () => ({}) },
+      ...(overridden && { Item: { overridden } }),
+    });
+    const schema: GraphQLSchema = await graphqlFactory.generateSchema({
+      autoSchemaFile: true,
+      buildSchemaOptions: { fieldMiddleware: [globalMiddleware] },
+      ...options,
+    });
+    const { data, errors } = await graphql({
+      schema,
+      source: '{ item { overridden } }',
+    });
+    expect(errors).toBeUndefined();
+    return (data.item as Item).overridden;
+  }
+
+  it.each([
+    ['a map', { Item: { overridden: () => 'option' } }],
+    ['an array', [{ Item: { overridden: () => 'option' } }]],
+    [
+      'a map of field configs',
+      { Item: { overridden: { resolve: () => 'option' } } },
+    ],
+  ])(
+    'should run the global middleware, then the model field middleware for a resolver of the "resolvers" option (%s)',
+    async (_, resolvers) => {
+      await expect(queryWithOptions({ resolvers })).resolves.toBe(
+        'global(model(option))',
+      );
+    },
+  );
+
+  it('should run the global middleware, then the model field middleware for a resolver of the "resolvers" option that replaces a field resolver', async () => {
+    await expect(
+      queryWithOptions(
+        { resolvers: { Item: { overridden: () => 'option' } } },
+        createFieldResolver([handlerMiddleware], true),
+      ),
+    ).resolves.toBe('global(model(option))');
+  });
+
+  it('should run the global middleware, then the model field middleware for a resolver of the "schema" option', async () => {
+    const schema = makeExecutableSchema({
+      typeDefs: `
+        type Query {
+          other: String
+        }
+
+        type Item {
+          overridden: String!
+        }
+      `,
+      resolvers: { Item: { overridden: () => 'schema' } },
+    });
+    await expect(queryWithOptions({ schema })).resolves.toBe(
+      'global(model(schema))',
+    );
   });
 });

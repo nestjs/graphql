@@ -159,3 +159,47 @@ describe.each([
     });
   },
 );
+
+describe('Federation - field middleware of model fields resolved by the "resolvers" option', () => {
+  @Module({
+    imports: [
+      GraphQLModule.forRoot<ApolloFederationDriverConfig>({
+        driver: ApolloFederationDriver,
+        autoSchemaFile: true,
+        buildSchemaOptions: { fieldMiddleware: [wrap('global')] },
+        resolvers: { Item: { plain: (parent: Item) => `${parent.plain}!` } },
+        includeStacktraceInErrorResponses: false,
+        plugins: [ApolloServerPluginInlineTraceDisabled()],
+      }),
+    ],
+    providers: [ItemResolver],
+  })
+  class OptionResolversFederationModule {}
+
+  let app: INestApplication;
+  let apolloClient: ApolloServer;
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      imports: [OptionResolversFederationModule],
+    }).compile();
+    app = module.createNestApplication();
+    await app.init();
+    const graphqlModule =
+      app.get<GraphQLModule<ApolloFederationDriver>>(GraphQLModule);
+    apolloClient = graphqlModule.graphQlAdapter?.instance;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('should run the global middleware, then the model field middleware', async () => {
+    const response = await apolloClient.executeOperation({
+      query: '{ item { plain } }',
+    });
+    expectSingleResult(response).toEqual({
+      item: { plain: 'global(option(value!))' },
+    });
+  });
+});

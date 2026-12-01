@@ -51,6 +51,11 @@ export interface FieldResolverBinderOptions {
    * The global field middleware ("buildSchemaOptions.fieldMiddleware").
    */
   globalMiddleware: FieldMiddleware[];
+  /**
+   * The "resolvers" option. Unlike the discovered field resolvers, the
+   * resolvers passed through it do not run the global middleware.
+   */
+  optionResolvers?: IResolvers | IResolvers[];
 }
 
 /**
@@ -63,7 +68,9 @@ export function createFieldResolverBinder({
   resolvers,
   getType,
   globalMiddleware,
+  optionResolvers,
 }: FieldResolverBinderOptions) {
+  const optionResolverMaps = [optionResolvers].flat().filter(Boolean);
   const getExecutableResolve = getFieldResolvers(executableSchema);
   const metadataByName = getTypeMetadataByName();
   const resolverOnlyFields = getResolverOnlyFields();
@@ -108,6 +115,11 @@ export function createFieldResolverBinder({
      * - or else, for a field that only a field resolver declares (the model
      *   has no such field), a resolver that throws: such a field must not
      *   fall back to the parent's property (fail closed).
+     *
+     * A resolver of the "resolvers" option and the one returned by "fallback"
+     * run no field middleware of their own, so they are wrapped with the
+     * global middleware and the model's, like the resolver generated for the
+     * field, which they replace.
      */
     getFieldResolver(
       typeName: string,
@@ -115,20 +127,38 @@ export function createFieldResolverBinder({
       fallback?: () => FieldResolver | undefined,
     ): FieldResolver | undefined {
       const metadata = metadataByName.get(typeName);
+      const modelMiddleware = metadata
+        ? getModelFieldMiddleware(metadata, fieldName, isResolverOnlyField)
+        : [];
       const hostName = findResolverHost(typeName, fieldName);
       if (hostName) {
-        return withModelFieldMiddleware(
-          getExecutableResolve(hostName, fieldName),
-          getRawResolver(resolvers, hostName, fieldName),
-          metadata
-            ? getModelFieldMiddleware(metadata, fieldName, isResolverOnlyField)
-            : [],
-          globalMiddleware,
-        );
+        const resolve = getExecutableResolve(hostName, fieldName);
+        const rawResolver = getRawResolver(resolvers, hostName, fieldName);
+        // A discovered resolver that "transformResolvers" wrapped carries no
+        // composition metadata either, hence the comparison by identity
+        const isOptionResolver =
+          rawResolver !== undefined &&
+          optionResolverMaps.some(
+            (map) => getRawResolver(map, hostName, fieldName) === rawResolver,
+          );
+        return isOptionResolver
+          ? withFieldMiddleware(resolve, [
+              ...globalMiddleware,
+              ...modelMiddleware,
+            ])
+          : withModelFieldMiddleware(
+              resolve,
+              rawResolver,
+              modelMiddleware,
+              globalMiddleware,
+            );
       }
       const fallbackResolve = fallback?.();
       if (fallbackResolve) {
-        return fallbackResolve;
+        return withFieldMiddleware(fallbackResolve, [
+          ...globalMiddleware,
+          ...modelMiddleware,
+        ]);
       }
       const fieldMetadata =
         metadata &&
@@ -326,6 +356,24 @@ function withModelFieldMiddleware(
       ),
       ...composition.middleware,
     ],
+  );
+}
+
+/**
+ * Wraps a resolver that runs no field middleware with the given middleware.
+ */
+function withFieldMiddleware(
+  resolve: FieldResolver,
+  middleware: FieldMiddleware[],
+): FieldResolver {
+  if (middleware.length === 0) {
+    return resolve;
+  }
+  return decorateFieldResolverWithMiddleware(
+    (...args) =>
+      () =>
+        resolve(...args),
+    middleware,
   );
 }
 
