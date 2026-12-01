@@ -81,6 +81,16 @@ const NoIntrospection: ValidationRule = (context: ValidationContext) => ({
   },
 });
 
+/**
+ * The error a GraphQLError wraps: graphql 17 (and graphql-ws on it) sets
+ * "cause" in place of the deprecated "originalError".
+ */
+const getOriginalError = (error: GraphQLError): Error | undefined =>
+  error.originalError ??
+  ((error as { cause?: unknown }).cause instanceof Error
+    ? ((error as { cause?: unknown }).cause as Error)
+    : undefined);
+
 const apolloPredefinedExceptions: Partial<Record<HttpStatus, string>> = {
   [HttpStatus.BAD_REQUEST]: ApolloServerErrorCode.BAD_REQUEST,
   [HttpStatus.UNPROCESSABLE_ENTITY]: ApolloServerErrorCode.BAD_USER_INPUT,
@@ -316,7 +326,7 @@ export abstract class ApolloBaseDriver<
                 code: formattedError.extensions?.code ?? getDefaultCode(error),
               },
             },
-            error,
+            this.toResolverErrorShape(error),
           );
         } catch {
           return {
@@ -349,12 +359,31 @@ export abstract class ApolloBaseDriver<
         // Errors raised before execution (e.g. by validation) have no
         // original error, unlike those thrown by a subscription's iterator
         return formatErrors(errors, (error) =>
-          error.originalError
+          getOriginalError(error)
             ? ApolloServerErrorCode.INTERNAL_SERVER_ERROR
             : ApolloServerErrorCode.GRAPHQL_VALIDATION_FAILED,
         );
       },
     };
+  }
+
+  /**
+   * graphql-ws wraps what a subscription's iterator throws in an error that
+   * has the original error but neither path nor nodes, which Apollo Server's
+   * "unwrapResolverError()" leaves wrapped: "formatError" would not recognize
+   * an error it does recognize when a resolver throws it. Only the error
+   * handed to "formatError" gets the (empty) path, not the one that is sent.
+   */
+  private toResolverErrorShape(error: GraphQLError): GraphQLError {
+    const originalError = getOriginalError(error);
+    if (!originalError || error.path || error.nodes) {
+      return error;
+    }
+    return new GraphQLError(error.message, {
+      path: [],
+      originalError,
+      extensions: error.extensions,
+    });
   }
 
   public subscriptionWithFilter(
