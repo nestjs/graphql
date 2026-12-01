@@ -8,12 +8,14 @@ import {
   ID,
   InterfaceType,
   ObjectType,
+  PickType,
   Query,
   Resolver,
   TypeMetadataStorage,
   UseFieldMiddleware,
 } from '../../lib/index.js';
 import { getUseFieldMiddleware } from '../../lib/decorators/use-field-middleware.decorator.js';
+import { MetadataLoader } from '../../lib/plugin/metadata-loader.js';
 
 const wrap =
   (name: string): FieldMiddleware =>
@@ -63,6 +65,28 @@ describe('@UseFieldMiddleware decorator', () => {
 
     expect(getUseFieldMiddleware(Parent.prototype, 'property')).toEqual([a]);
     expect(getUseFieldMiddleware(Child.prototype, 'property')).toEqual([a, b]);
+  });
+
+  it('should extend middleware that the parent receives after the subclass is decorated', () => {
+    const a = wrap('a');
+    const b = wrap('b');
+    const c = wrap('c');
+
+    class Parent {
+      property: string;
+    }
+    class Child extends Parent {
+      @UseFieldMiddleware(b)
+      @UseFieldMiddleware(c)
+      declare property: string;
+    }
+    UseFieldMiddleware(a)(Parent.prototype, 'property');
+
+    expect(getUseFieldMiddleware(Child.prototype, 'property')).toEqual([
+      a,
+      c,
+      b,
+    ]);
   });
 
   describe('when building the schema', () => {
@@ -227,6 +251,76 @@ describe('@UseFieldMiddleware decorator', () => {
         guest: { email: 'global(guest(value))' },
         person: { name: 'global(option(parent(value)))' },
         employee: { name: 'global(option(parent(child(value))))' },
+      });
+    });
+  });
+
+  describe('when a subclass of a mapped type decorates a field declared by the CLI plugin metadata', () => {
+    let schema: GraphQLSchema;
+
+    beforeAll(async () => {
+      // No "@Field()": the fields are known once the metadata is loaded
+      @ObjectType()
+      class Payslip {
+        @UseFieldMiddleware(wrap('source'))
+        salary: string;
+      }
+
+      @ObjectType()
+      class PayslipSummary extends PickType(Payslip, ['salary'] as const) {
+        @UseFieldMiddleware(wrap('summary'))
+        declare salary: string;
+      }
+
+      @Resolver()
+      class PayslipsResolver {
+        @Query(() => Payslip)
+        payslip() {
+          return null;
+        }
+
+        @Query(() => PayslipSummary)
+        payslipSummary() {
+          return null;
+        }
+      }
+
+      await new MetadataLoader().load({
+        '@nestjs/graphql': {
+          models: [
+            [
+              Promise.resolve({ Payslip, PayslipSummary }),
+              {
+                Payslip: { salary: { type: () => String } },
+                PayslipSummary: { salary: { type: () => String } },
+              },
+            ],
+          ],
+        },
+      });
+
+      const moduleRef = await Test.createTestingModule({
+        imports: [GraphQLSchemaBuilderModule],
+      }).compile();
+      schema = await moduleRef
+        .get(GraphQLSchemaFactory)
+        .create([PayslipsResolver], {
+          fieldMiddleware: [wrap('global')],
+        });
+    });
+
+    it('should extend the middleware of the source field', async () => {
+      const payslip = () => ({ salary: 'value' });
+      const result = await graphql({
+        schema,
+        source: '{ payslip { salary } payslipSummary { salary } }',
+        rootValue: { payslip, payslipSummary: payslip },
+      });
+
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        payslip: { salary: 'global(source(value))' },
+        payslipSummary: { salary: 'global(source(summary(value)))' },
       });
     });
   });
