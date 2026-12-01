@@ -38,7 +38,7 @@ export function typeReferenceToIdentifier(
     // Add top-level import to eagarly load class metadata
     importsToAdd.add(importPath);
   }
-  if (options.readonly && typeReference?.includes('import')) {
+  if (options.readonly && typeReference?.includes('import(')) {
     if (!typeImports[importPath]) {
       typeImports[importPath] = typeReference;
     }
@@ -147,7 +147,7 @@ function assertReferenceableType(
   if (!(type.symbol as any).isReferenced) {
     return true;
   }
-  if (parsedTypeName.includes('import')) {
+  if (parsedTypeName.includes('import(')) {
     return true;
   }
   const errorMessage = `Type "${parsedTypeName}" is not referenceable ("${hostFilename}"). To fix this, make sure to export this type.`;

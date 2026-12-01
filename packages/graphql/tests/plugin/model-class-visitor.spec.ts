@@ -501,3 +501,90 @@ export class InviteInput {
     expect(actual).toContain('Field(() => [String], {})');
   });
 });
+
+describe('API model properties: Promise, Observable and import look-alikes', () => {
+  it('should not mistake a type for a Promise, an Observable or an import because of its name or path', () => {
+    const source = `
+enum PromiseToPayStatus {
+    Proposed = 'PROPOSED',
+    Kept = 'KEPT',
+}
+
+enum ReimportMode {
+    Full = 'FULL',
+    Delta = 'DELTA',
+}
+
+export enum ObservableKind {
+    Hot = 'HOT',
+    Cold = 'COLD',
+}
+
+export enum Role {
+    Admin = 'ADMIN',
+    User = 'USER',
+}
+
+@InputType()
+export class Payer {
+    name: string;
+}
+
+@InputType()
+export class PayInput {
+    @Field()
+    status: PromiseToPayStatus;
+
+    @Field()
+    mode: ReimportMode;
+
+    @Field()
+    kind: ObservableKind;
+
+    @Field()
+    role: Role;
+
+    @Field()
+    cosigner: Payer;
+
+    payer: Payer;
+    previousStatus: PromiseToPayStatus;
+    lazyStatus: Promise<PromiseToPayStatus>;
+    lazyRole: Promise<Role>;
+}
+`;
+    const options: ts.CompilerOptions = {
+      ...defaultCompilerOptions,
+      module: ts.ModuleKind.CommonJS,
+    };
+    // Exported types are printed with the path of the file they come from
+    const filename = 'PromisePay/pay.input.ts';
+    const fakeProgram = ts.createProgram([filename], options);
+
+    const actual = ts.transpileModule(source, {
+      compilerOptions: options,
+      fileName: filename,
+      transformers: {
+        before: [before({}, fakeProgram)],
+      },
+    }).outputText;
+
+    expect(actual).toContain('Field(() => PromiseToPayStatus, {})');
+    expect(actual).toContain('Field(() => ReimportMode, {})');
+    expect(actual).toContain(
+      'Field(() => require("./pay.input").ObservableKind, {})',
+    );
+    expect(actual).toContain('Field(() => require("./pay.input").Role, {})');
+    expect(actual).toContain('Field(() => require("./pay.input").Payer, {})');
+    expect(actual).toContain(
+      'payer: { type: () => require("./pay.input").Payer }',
+    );
+    expect(actual).toContain(
+      'previousStatus: { type: () => PromiseToPayStatus }',
+    );
+    expect(actual).toContain('lazyStatus: { type: () => PromiseToPayStatus }');
+    expect(actual).toContain(
+      'lazyRole: { type: () => require("./pay.input").Role }',
+    );
+  });
+});
