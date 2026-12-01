@@ -5,7 +5,29 @@ import {
 } from 'graphql';
 import { Disposable, ServerOptions } from 'graphql-ws';
 import { useServer } from 'graphql-ws/use/ws';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
+
+const MAX_CLOSE_REASON_BYTES = 123;
+
+/**
+ * Cuts a WebSocket close reason down to the 123 bytes (UTF-8) the protocol
+ * allows, without splitting a character.
+ */
+function truncateCloseReason(reason: string): string {
+  if (Buffer.byteLength(reason) <= MAX_CLOSE_REASON_BYTES) {
+    return reason;
+  }
+  let bytes = 0;
+  let end = 0;
+  for (const char of reason) {
+    bytes += Buffer.byteLength(char);
+    if (bytes > MAX_CLOSE_REASON_BYTES) {
+      break;
+    }
+    end += char.length;
+  }
+  return reason.slice(0, end);
+}
 
 /**
  * The members of a `ws` `WebSocketServer` that Nest relies on. Typed
@@ -129,6 +151,21 @@ export class GqlSubscriptionService {
     } = graphqlWsConfig === true
       ? ({} as GraphQLWsSubscriptionsConfig)
       : graphqlWsConfig;
+    // Registered before graphql-ws's own listener. graphql-ws limits the
+    // close reasons it builds from error messages to 123 characters, while
+    // "ws" refuses (throws for) a reason over 123 bytes. Thrown where
+    // graphql-ws closes the socket after a failed message, that would be an
+    // unhandled rejection, which ends the process.
+    this.wss.on('connection', (socket: WebSocket) => {
+      const close = socket.close;
+      socket.close = function (code?: number, reason?: string | Buffer) {
+        return close.call(
+          this,
+          code,
+          typeof reason === 'string' ? truncateCloseReason(reason) : reason,
+        );
+      };
+    });
     this.wsGqlDisposable = useServer(
       {
         schema: this.options.schema,
