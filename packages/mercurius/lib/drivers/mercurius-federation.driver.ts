@@ -25,19 +25,36 @@ export class MercuriusFederationDriver extends MercuriusDriver {
   public async generateSchema(
     options: MercuriusDriverConfig,
   ): Promise<GraphQLSchema> {
-    const schema = await this.graphqlFederationFactory.generateSchema(
+    return this.graphqlFederationFactory.generateSchema(
       this.prepareSchemaOptions(options),
       buildMercuriusFederatedSchema,
     );
-    if (!options.autoSchemaFile && options.typeDefs?.length) {
-      // Schemas built from type definitions resolve `_service` through "@apollo/subgraph"
-      const typeDefs = [options.typeDefs].flat().join('\n');
-      const sdl = printSubgraphSdl(parse(typeDefs));
-      const serviceField = schema.getQueryType()?.getFields()._service;
-      if (serviceField) {
-        serviceField.resolve = () => ({ sdl });
-      }
+  }
+
+  protected prepareSchemaOptions(
+    options: MercuriusDriverConfig,
+  ): MercuriusDriverConfig {
+    const schemaOptions = super.prepareSchemaOptions(options);
+    if (options.autoSchemaFile || !options.typeDefs?.length) {
+      return schemaOptions;
     }
-    return schema;
+    const { transformSchema } = schemaOptions;
+    return {
+      ...schemaOptions,
+      // Assigned onto the generated schema, the `_service` resolver would
+      // replace the one "transformSchema" wrapped. It is set before the
+      // transform instead (like the one of the code-first schema), so that
+      // the transform wraps it.
+      transformSchema: (schema: GraphQLSchema) => {
+        // Schemas built from type definitions resolve `_service` through "@apollo/subgraph"
+        const typeDefs = [options.typeDefs].flat().join('\n');
+        const sdl = printSubgraphSdl(parse(typeDefs));
+        const serviceField = schema.getQueryType()?.getFields()._service;
+        if (serviceField) {
+          serviceField.resolve = () => ({ sdl });
+        }
+        return transformSchema ? transformSchema(schema) : schema;
+      },
+    };
   }
 }
