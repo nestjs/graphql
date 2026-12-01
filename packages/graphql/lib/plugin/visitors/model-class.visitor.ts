@@ -246,10 +246,15 @@ export class ModelClassVisitor {
             member,
             Field.name,
             (decoratorArguments) => {
-              const options =
-                this.getOptionsFromFieldDecoratorOrUndefined(
-                  decoratorArguments,
-                );
+              const typeFunction = this.getTypeFromFieldDecoratorOrUndefined(
+                decoratorArguments,
+                typeChecker,
+                pluginOptions,
+              );
+              const options = this.getOptionsFromFieldDecoratorOrUndefined(
+                decoratorArguments,
+                typeFunction,
+              );
 
               const { type, ...metadata } = this.createFieldMetadata(
                 f,
@@ -257,7 +262,7 @@ export class ModelClassVisitor {
                 typeChecker,
                 hostFilename,
                 pluginOptions,
-                this.getTypeFromFieldDecoratorOrUndefined(decoratorArguments),
+                typeFunction,
               );
 
               const serializedMetadata = serializePrimitiveObjectToAst(
@@ -384,28 +389,82 @@ export class ModelClassVisitor {
 
   private getOptionsFromFieldDecoratorOrUndefined(
     decoratorArguments: ts.NodeArray<ts.Expression>,
+    typeFunction: ts.Expression | undefined,
   ): ts.Expression | undefined {
     if (decoratorArguments.length > 1) {
       return decoratorArguments[1];
     }
 
-    if (
-      decoratorArguments.length === 1 &&
-      !ts.isArrowFunction(decoratorArguments[0])
-    ) {
+    if (decoratorArguments.length === 1 && !typeFunction) {
       return decoratorArguments[0];
     }
   }
 
+  /**
+   * Returns the first argument of "@Field()" when it is the type function.
+   * "Field" takes any function in that position (not only an arrow function
+   * written in place), so it is kept as written:
+   * - with two arguments, the first one is the type function unless it is
+   *   "undefined", "void 0", "null" or an object literal;
+   * - with a single argument, it is the type function when it is an arrow or
+   *   a function expression, or when its static type is callable.
+   */
   private getTypeFromFieldDecoratorOrUndefined(
     decoratorArguments: ts.NodeArray<ts.Expression>,
-  ): ts.ArrowFunction | undefined {
-    if (
-      decoratorArguments.length > 0 &&
-      ts.isArrowFunction(decoratorArguments[0])
-    ) {
-      return decoratorArguments[0];
+    typeChecker: ts.TypeChecker | undefined,
+    pluginOptions: PluginOptions,
+  ): ts.Expression | undefined {
+    if (decoratorArguments.length === 0) {
+      return undefined;
     }
+    const argument = decoratorArguments[0];
+    const expression = this.skipOuterExpressions(argument);
+    if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) {
+      return argument;
+    }
+    if (decoratorArguments.length > 1) {
+      const isNotTypeFunction =
+        (ts.isIdentifier(expression) && expression.text === 'undefined') ||
+        ts.isVoidExpression(expression) ||
+        expression.kind === ts.SyntaxKind.NullKeyword ||
+        ts.isObjectLiteralExpression(expression);
+      return isNotTypeFunction ? undefined : argument;
+    }
+    if (ts.isObjectLiteralExpression(expression) || !typeChecker) {
+      return undefined;
+    }
+    const type = typeChecker.getTypeAtLocation(argument);
+    if (!type) {
+      return undefined;
+    }
+    if (hasFlag(type, ts.TypeFlags.Any)) {
+      if (pluginOptions.debug) {
+        pluginDebugLogger.debug(
+          'The single argument of a "@Field()" decorator has the type "any", so it is treated as the field options rather than as the type function.',
+        );
+      }
+      return undefined;
+    }
+    return typeChecker.getNonNullableType(type).getCallSignatures().length > 0
+      ? argument
+      : undefined;
+  }
+
+  /**
+   * Skips parentheses, type assertions ("as", "<T>", "satisfies") and
+   * non-null assertions around an expression.
+   */
+  private skipOuterExpressions(node: ts.Expression): ts.Expression {
+    while (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isTypeAssertionExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node)
+    ) {
+      node = node.expression;
+    }
+    return node;
   }
 
   private createFieldMetadata(
@@ -414,7 +473,7 @@ export class ModelClassVisitor {
     typeChecker: ts.TypeChecker,
     hostFilename = '',
     pluginOptions: PluginOptions = {},
-    typeArrowFunction?: ts.ArrowFunction,
+    typeArrowFunction?: ts.Expression,
   ) {
     const type = typeChecker.getTypeAtLocation(node);
     const isNullable =

@@ -467,6 +467,80 @@ export class ClassA {
   });
 });
 
+describe('API model properties: type functions that are not inline arrows', () => {
+  it('should keep a Field type function that is not an inline arrow function', () => {
+    const source = `
+import { Int } from '@nestjs/graphql';
+
+enum Role {
+  Member = 'member',
+  Guest = 'guest',
+}
+
+const roleType = () => Role;
+const fieldOptions = { nullable: true };
+declare const untypedType: any;
+
+@InputType()
+class SignupInput {
+   @Field(roleType)
+   role: string;
+
+   @Field(roleType, { nullable: true })
+   secondaryRole?: string;
+
+   @Field(function () { return Int; })
+   seats: number;
+
+   @Field((() => Int))
+   parenthesized: number;
+
+   @Field((() => Int) as any)
+   cast: number;
+
+   @Field(untypedType, { nullable: true })
+   untyped: number;
+
+   @Field(untypedType)
+   ambiguous: number;
+
+   @Field(fieldOptions)
+   name?: string;
+
+   @Field(undefined, { nullable: true })
+   nickname: string;
+
+   @Field(void 0, { nullable: true })
+   alias: string;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('Field(roleType, {})');
+    expect(actual).toContain('Field(roleType, { nullable: true })');
+    expect(actual).toContain('Field(function () { return Int; }, {})');
+    expect(actual).toContain(`__decorate([
+    Field((() => Int), {})
+], SignupInput.prototype, "parenthesized", void 0);`);
+    // The "as any" cast is erased by the emit
+    expect(actual).toContain(`__decorate([
+    Field((() => Int), {})
+], SignupInput.prototype, "cast", void 0);`);
+    expect(actual).toContain('Field(untypedType, { nullable: true })');
+    // A single argument typed "any" is ambiguous and still read as options
+    expect(actual).toContain('Field(() => Number, { ...{}, ...untypedType })');
+    expect(actual).toContain(
+      'Field(() => String, { ...{ nullable: true }, ...fieldOptions })',
+    );
+    expect(actual).toContain(`__decorate([
+    Field(() => String, { nullable: true })
+], SignupInput.prototype, "nickname", void 0);`);
+    expect(actual).toContain(`__decorate([
+    Field(() => String, { nullable: true })
+], SignupInput.prototype, "alias", void 0);`);
+  });
+});
+
 describe('API model properties: spread and computed members in options', () => {
   it('should amend Field decorator when its options contain a spread or a computed member', () => {
     const source = `
