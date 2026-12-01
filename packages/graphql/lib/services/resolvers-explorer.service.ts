@@ -118,10 +118,6 @@ export class ResolversExplorerService extends BaseExplorerService {
     moduleRef: Module,
   ): ResolverMetadata[] {
     const { instance } = wrapper;
-    if (!instance) {
-      return undefined;
-    }
-    const prototype = Object.getPrototypeOf(instance);
     const predicate = (
       resolverType: string,
       isReferenceResolver: boolean,
@@ -132,6 +128,12 @@ export class ResolversExplorerService extends BaseExplorerService {
       (!isReferenceResolver &&
         !isPropertyResolver &&
         (isTypeReference || !ROOT_RESOLVER_TYPES.has(resolverType)));
+
+    if (!instance) {
+      this.assertHandlersCanBeBound(wrapper, moduleRef, predicate);
+      return undefined;
+    }
+    const prototype = Object.getPrototypeOf(instance);
 
     const resolvers = this.metadataScanner
       .getAllMethodNames(prototype)
@@ -779,6 +781,51 @@ export class ResolversExplorerService extends BaseExplorerService {
           scopedEnhancer.metatype?.name ?? scopedEnhancer.name
         }" would not run for them. ` +
           `Decorate the "${className}" class with "@Resolver()" and register it in the "providers" of the module as "${className}", with "useClass: ${className}", or with "${className}" as the token.`,
+      );
+    }
+  }
+
+  /**
+   * A provider created with `useFactory` has no instance at startup when it is
+   * not static: Nest only calls its factory per request (or per consumer),
+   * and, unlike for a provider declared as a class, creates no placeholder
+   * from the prototype. That is the case when the provider is request or
+   * transient-scoped, when its factory injects a request-scoped provider and,
+   * for an entry provider (see `assertEnhancersCanRun()`), when a
+   * request-scoped global enhancer is registered. Its handlers could then not
+   * be bound, and the fields they resolve (and guard) would be missing or
+   * served by the default resolver. Fail at startup instead when the class
+   * the provider is registered under declares some.
+   */
+  private assertHandlersCanBeBound(
+    wrapper: InstanceWrapper,
+    moduleRef: Module,
+    predicate: Parameters<typeof extractMetadata>[3],
+  ) {
+    const { token } = wrapper;
+    if (
+      !wrapper.isFactory ||
+      // An alias ("useExisting") points to a provider checked on its own
+      wrapper.isAlias ||
+      !isFunction(token) ||
+      !token.prototype ||
+      // The factory of a static provider ran: it returned "null" or "undefined"
+      (wrapper.isDependencyTreeStatic() && !wrapper.isTransient)
+    ) {
+      return;
+    }
+    const { prototype } = token;
+    const methodName = this.metadataScanner
+      .getAllMethodNames(prototype)
+      .find((name) => extractMetadata(prototype, prototype, name, predicate));
+    if (methodName) {
+      throw new Error(
+        `The "${String(wrapper.name)}" provider of the "${
+          moduleRef.name
+        }" module declares GraphQL handlers (e.g., "${
+          token.name
+        }.${methodName}"), but it is created with "useFactory" and is not static: it is request or transient-scoped, depends on a request-scoped provider, or a request-scoped global enhancer applies to it. Nest does not create such a provider at startup, so its handlers could not be bound and would be left out. ` +
+          `Register the resolver as "${token.name}" or with "useClass: ${token.name}" instead of "useFactory".`,
       );
     }
   }
