@@ -9,6 +9,7 @@ import { Field, FieldOptions, InputType } from '../decorators/index.js';
 import { FIELD_MIDDLEWARE_METADATA } from '../graphql.constants.js';
 import { ClassDecoratorFactory } from '../interfaces/class-decorator-factory.interface.js';
 import { MetadataLoader } from '../plugin/metadata-loader.js';
+import { MAPPED_TYPE_METADATA } from '../plugin/plugin-constants.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { getFieldsAndDecoratorForType } from '../schema-builder/utils/get-fields-and-decorator.util.js';
 import {
@@ -117,6 +118,7 @@ export function IntersectionType<A, B>(
     decoratorFactory({ isAbstract: true })(IntersectionObjectType);
   }
 
+  Reflect.defineMetadata(MAPPED_TYPE_METADATA, true, IntersectionObjectType);
   inheritValidationMetadata(classARef, IntersectionObjectType);
   inheritTransformationMetadata(classARef, IntersectionObjectType);
   inheritValidationMetadata(classBRef, IntersectionObjectType);

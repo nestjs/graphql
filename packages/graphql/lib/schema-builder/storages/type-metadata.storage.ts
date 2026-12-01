@@ -5,7 +5,10 @@ import {
   HIDE_FIELD_METADATA,
   RESOLVER_TYPE_METADATA,
 } from '../../graphql.constants.js';
-import { METADATA_FACTORY_NAME } from '../../plugin/plugin-constants.js';
+import {
+  MAPPED_TYPE_METADATA,
+  METADATA_FACTORY_NAME,
+} from '../../plugin/plugin-constants.js';
 import { MetadataByTargetCollection } from '../collections/index.js';
 import { CannotDetermineHostTypeError } from '../errors/cannot-determine-host-type.error.js';
 import { UndefinedResolverTypeError } from '../errors/undefined-resolver-type.error.js';
@@ -268,7 +271,18 @@ export class TypeMetadataStorageHost {
       .get(metadata.target)
       .fields.getByName(metadata.name);
 
-    if (existingMetadata) {
+    if (
+      existingMetadata &&
+      Reflect.hasOwnMetadata(MAPPED_TYPE_METADATA, metadata.target)
+    ) {
+      // A mapped type helper registers its fields again when the serialized
+      // plugin metadata is loaded (refresh hook): the latest registration is
+      // the current one. Updated in place, as compiled metadata refers to it.
+      // A lazy "@Field()" registration is stored in two lists (per target and
+      // for all fields), so a stale one can run again after the refreshed one;
+      // both lists keep the registration order, so the refreshed one follows.
+      Object.assign(existingMetadata, metadata);
+    } else if (existingMetadata) {
       const options = existingMetadata.options;
       if (isUndefined(options.nullable) && isUndefined(options.defaultValue)) {
         options.nullable = metadata.options.nullable;

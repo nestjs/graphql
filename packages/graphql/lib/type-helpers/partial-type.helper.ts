@@ -10,7 +10,10 @@ import {
 import { Field } from '../decorators/index.js';
 import { ClassDecoratorFactory } from '../interfaces/class-decorator-factory.interface.js';
 import { MetadataLoader } from '../plugin/metadata-loader.js';
-import { METADATA_FACTORY_NAME } from '../plugin/plugin-constants.js';
+import {
+  MAPPED_TYPE_METADATA,
+  METADATA_FACTORY_NAME,
+} from '../plugin/plugin-constants.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { getFieldsAndDecoratorForType } from '../schema-builder/utils/get-fields-and-decorator.util.js';
 import { applyFieldDecorators } from './type-helpers.utils.js';
@@ -73,6 +76,7 @@ export function PartialType<T>(
     decoratorFactory({ isAbstract: true })(PartialObjectType);
   }
 
+  Reflect.defineMetadata(MAPPED_TYPE_METADATA, true, PartialObjectType);
   inheritValidationMetadata(classRef, PartialObjectType);
   inheritTransformationMetadata(classRef, PartialObjectType);
 
