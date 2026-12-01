@@ -52,6 +52,10 @@ export class UnionDefinitionFactory {
   }
 
   private createResolveTypeFn(metadata: UnionMetadata) {
+    // The types of this schema, which stay readable at run time after the
+    // storage is cleared to generate another schema.
+    const generatedObjectTypes =
+      this.typeDefinitionsStorage.getGeneratedObjectTypes();
     return metadata.resolveType
       ? this.resolveTypeFactory.getResolveTypeFunction(metadata.resolveType)
       : (instance: any) => {
@@ -63,9 +67,7 @@ export class UnionDefinitionFactory {
             }
             throw new ReturnTypeCannotBeResolvedError(metadata.name);
           }
-          const objectDef =
-            this.typeDefinitionsStorage.getObjectTypeByTarget(target);
-          return objectDef.type?.name;
+          return generatedObjectTypes.getName(target);
         };
   }
 }

@@ -91,6 +91,7 @@ export class GraphQLSchemaFactory {
       directives: [...specifiedDirectives, ...(options.directives ?? [])],
     });
     completeDefaultValues(schema);
+    this.typeDefinitionsGenerator.bindSchema(schema);
 
     if (!options.skipCheck) {
       const introspectionQuery = getIntrospectionQuery();
