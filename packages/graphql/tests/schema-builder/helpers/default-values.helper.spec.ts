@@ -47,6 +47,30 @@ class PostFilter {
   limit: number;
 }
 
+@InputType()
+class AccessList {
+  @Field(() => [String])
+  users: string[] = [];
+}
+
+@InputType()
+class SharingInput {
+  @Field(() => AccessList)
+  readers: AccessList;
+
+  @Field(() => AccessList)
+  editors: AccessList;
+}
+
+@InputType()
+class CreateDocumentInput {
+  @Field()
+  title: string;
+
+  @Field(() => SharingInput)
+  sharing: SharingInput = { readers: {}, editors: {} } as SharingInput;
+}
+
 @Resolver()
 class DefaultValuesResolver {
   @Query(() => String)
@@ -59,6 +83,30 @@ class DefaultValuesResolver {
 
   @Query(() => String)
   channelOptions(@Args('input') input: CreateChannelInput): string {
+    return 'ok';
+  }
+
+  @Query(() => String)
+  share(
+    @Args('sharing', {
+      type: () => SharingInput,
+      defaultValue: { readers: {}, editors: {} },
+    })
+    sharing: SharingInput,
+  ): string {
+    return 'ok';
+  }
+
+  @Query(() => String)
+  shareAll(
+    @Args('lists', { type: () => [AccessList], defaultValue: [{}, {}] })
+    lists: AccessList[],
+  ): string {
+    return 'ok';
+  }
+
+  @Query(() => String)
+  createDocument(@Args('input') input: CreateDocumentInput): string {
     return 'ok';
   }
 
@@ -98,6 +146,20 @@ describe('Default value helpers', () => {
         return JSON.stringify(options);
       },
       posts: ({ filter }) => JSON.stringify(filter),
+      share: ({ sharing }) => {
+        sharing.readers.users.push('reader');
+        sharing.editors.users.push('editor');
+        return JSON.stringify(sharing);
+      },
+      shareAll: ({ lists }) => {
+        lists.forEach((list, index) => list.users.push(`user${index}`));
+        return JSON.stringify(lists);
+      },
+      createDocument: ({ input: { sharing } }) => {
+        sharing.readers.users.push('reader');
+        sharing.editors.users.push('editor');
+        return JSON.stringify(sharing);
+      },
     };
     const { data, errors } = await graphql({ schema, source, rootValue });
     expect(errors).toBeUndefined();
@@ -174,6 +236,30 @@ describe('Default value helpers', () => {
 
       expect(await execute(schema, '{ posts }')).toEqual(expected);
       expect(await execute(schema, '{ posts(filter: {}) }')).toEqual(expected);
+    });
+
+    it('should give every nested input its own copy of a field default', async () => {
+      const schema = isolateDefaultValues(
+        await schemaFactory.create([DefaultValuesResolver]),
+      );
+      const sharing = JSON.stringify({
+        readers: { users: ['reader'] },
+        editors: { users: ['editor'] },
+      });
+
+      expect(await execute(schema, '{ share }')).toEqual({ share: sharing });
+      expect(
+        await execute(
+          schema,
+          '{ share(sharing: { readers: {}, editors: {} }) }',
+        ),
+      ).toEqual({ share: sharing });
+      expect(await execute(schema, '{ shareAll }')).toEqual({
+        shareAll: JSON.stringify([{ users: ['user0'] }, { users: ['user1'] }]),
+      });
+      expect(
+        await execute(schema, '{ createDocument(input: { title: "notes" }) }'),
+      ).toEqual({ createDocument: sharing });
     });
   });
 });

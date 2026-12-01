@@ -9,6 +9,7 @@ import {
   isNonNullType,
   isObjectType,
 } from 'graphql';
+import { cloneDefaultValue } from './clone-default-value.helper.js';
 
 type DefaultValueHolder = (GraphQLArgument | GraphQLInputField) & {
   default?: { value?: unknown };
@@ -107,8 +108,10 @@ function completeDefaultValue(
       );
     } else if (!expandedFields.has(field)) {
       expandedFields.add(field);
+      // A copy for every place the field default is put in (as a client value
+      // gets), so that sibling inputs do not share one array or object
       completedFieldValue = completeDefaultValue(
-        field.defaultValue,
+        cloneDefaultValue(field.defaultValue),
         field.type,
         expandedFields,
       );
