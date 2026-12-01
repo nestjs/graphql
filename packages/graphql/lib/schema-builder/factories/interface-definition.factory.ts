@@ -16,6 +16,7 @@ import { TypeFieldsAccessor } from '../services/type-fields.accessor.js';
 import { TypeDefinitionsStorage } from '../storages/type-definitions.storage.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { setTypeTarget } from '../utils/type-target.util.js';
 import { ArgsFactory } from './args.factory.js';
 import { AstDefinitionNodeFactory } from './ast-definition-node.factory.js';
 import { OutputTypeFactory } from './output-type.factory.js';
@@ -71,7 +72,7 @@ export class InterfaceDefinitionFactory {
       return parentTypeDefinition ? parentTypeDefinition.type : undefined;
     };
     const resolveType = this.createResolveTypeFn(metadata);
-    return {
+    const definition: InterfaceTypeDefinition = {
       target: metadata.target,
       isAbstract: metadata.isAbstract || false,
       interfaces: getInterfacesArray(metadata.interfaces),
@@ -92,6 +93,8 @@ export class InterfaceDefinitionFactory {
         extensions: metadata.extensions,
       }),
     };
+    setTypeTarget(definition.type, definition.target);
+    return definition;
   }
 
   private createResolveTypeFn(metadata: InterfaceMetadata) {

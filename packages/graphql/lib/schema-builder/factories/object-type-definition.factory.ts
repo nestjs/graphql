@@ -13,6 +13,7 @@ import { OrphanedReferenceRegistry } from '../services/orphaned-reference.regist
 import { TypeFieldsAccessor } from '../services/type-fields.accessor.js';
 import { TypeDefinitionsStorage } from '../storages/type-definitions.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { setTypeTarget } from '../utils/type-target.util.js';
 import { ArgsFactory } from './args.factory.js';
 import { AstDefinitionNodeFactory } from './ast-definition-node.factory.js';
 import { OutputTypeFactory } from './output-type.factory.js';
@@ -46,7 +47,7 @@ export class ObjectTypeDefinitionFactory {
         this.typeDefinitionsStorage.getInterfaceByTarget(prototype);
       return parentTypeDefinition ? parentTypeDefinition.type : undefined;
     };
-    return {
+    const definition: ObjectTypeDefinition = {
       target: metadata.target,
       isAbstract: metadata.isAbstract || false,
       interfaces: getInterfacesArray(metadata.interfaces),
@@ -66,6 +67,8 @@ export class ObjectTypeDefinitionFactory {
         fields: this.generateFields(metadata, options, getParentType),
       }),
     };
+    setTypeTarget(definition.type, definition.target);
+    return definition;
   }
 
   private generateInterfaces(

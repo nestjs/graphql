@@ -1,5 +1,5 @@
 import { IResolvers } from '@graphql-tools/utils';
-import { Logger } from '@nestjs/common';
+import { Logger, Type } from '@nestjs/common';
 import {
   GraphQLError,
   GraphQLFieldResolver,
@@ -15,6 +15,7 @@ import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { ObjectTypeMetadata } from '../schema-builder/metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../schema-builder/utils/get-interfaces-array.util.js';
+import { getTypeTarget } from '../schema-builder/utils/type-target.util.js';
 import { decorateFieldResolverWithMiddleware } from './decorate-field-resolver.util.js';
 
 /**
@@ -72,7 +73,6 @@ export function createFieldResolverBinder({
 }: FieldResolverBinderOptions) {
   const optionResolverMaps = [optionResolvers].flat().filter(Boolean);
   const getExecutableResolve = getFieldResolvers(executableSchema);
-  const metadataByName = getTypeMetadataByName();
   const resolverOnlyFields = getResolverOnlyFields();
   const isResolverOnlyField = (field: PropertyMetadata) =>
     resolverOnlyFields.typeFns.has(field.typeFn);
@@ -87,9 +87,13 @@ export function createFieldResolverBinder({
       return [];
     }
     const supertypes = type.getInterfaces().map(({ name }) => name);
+    // A concrete parent class must be the class behind the schema's type of
+    // that name. An abstract one generates no type: its resolvers are
+    // registered under its name, so it is accepted by name.
     const parentMetadata = getParentTypeMetadata(
-      metadataByName.get(typeName),
-      ({ name }) => !!getType(name),
+      getTypeMetadata(type),
+      ({ name, target, isAbstract }) =>
+        isAbstract ? !!getType(name) : getTypeTarget(getType(name)) === target,
     );
     if (parentMetadata) {
       supertypes.push(parentMetadata.name);
@@ -126,7 +130,7 @@ export function createFieldResolverBinder({
       fieldName: string,
       fallback?: () => FieldResolver | undefined,
     ): FieldResolver | undefined {
-      const metadata = metadataByName.get(typeName);
+      const metadata = getTypeMetadata(getType(typeName));
       const modelMiddleware = metadata
         ? getModelFieldMiddleware(metadata, fieldName, isResolverOnlyField)
         : [];
@@ -388,18 +392,22 @@ function createUnboundFieldResolver(
   };
 }
 
-function getTypeMetadataByName(): Map<string, ObjectTypeMetadata> {
-  const metadataByName = new Map<string, ObjectTypeMetadata>();
-  const metadata = [
-    ...TypeMetadataStorage.getObjectTypesMetadata(),
-    ...TypeMetadataStorage.getInterfacesMetadata(),
-  ];
-  for (const item of metadata) {
-    if (!item.isAbstract && !metadataByName.has(item.name)) {
-      metadataByName.set(item.name, item);
-    }
+/**
+ * Returns the metadata of the class that a type of the code-first schema was
+ * generated from. The name of the type is no key for it: "TypeMetadataStorage"
+ * is global, and another class (e.g., of another endpoint) can declare a type
+ * of the same name.
+ */
+function getTypeMetadata(
+  type: GraphQLNamedType | undefined,
+): ObjectTypeMetadata | undefined {
+  const target = getTypeTarget(type) as Type<unknown> | undefined;
+  if (!target) {
+    return undefined;
   }
-  return metadataByName;
+  return isInterfaceType(type)
+    ? TypeMetadataStorage.getInterfaceMetadataByTarget(target)
+    : TypeMetadataStorage.getObjectTypeMetadataByTarget(target);
 }
 
 /**
