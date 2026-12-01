@@ -792,8 +792,12 @@ export class TypeMetadataStorageHost {
 
   /**
    * Reassigns every handler declared on a base class to the resolver class that implements it. See
-   * {@link ResolverImplementationMap} for why that is necessary. A handler that resolver overrides
-   * keeps its own class: the override is what the resolvers explorer binds there.
+   * {@link ResolverImplementationMap} for why that is necessary. The resolvers explorer binds a
+   * handler on every serving resolver that runs it (i.e. does not override it), so when the
+   * resolver at the end of the chain overrides it, it goes to the first other serving resolver that
+   * runs it, typed by name or not decorated with `@Resolver()` at all. A handler that no serving
+   * resolver runs keeps its own class. The class that declares a reassigned handler is kept as
+   * `declaredOn`, so that the most derived declaration of a field wins (see `RootTypeFactory`).
    */
   private compileExtendedResolversMetadata(servingResolvers: Function[]) {
     const servingResolverSet = new Set(servingResolvers);
@@ -803,22 +807,38 @@ export class TypeMetadataStorageHost {
       ),
       [this.queries, this.mutations, this.subscriptions, this.fieldResolvers],
     );
+    const resolversByBaseClass =
+      this.groupResolversByBaseClass(servingResolvers);
 
-    if (implementations.isEmpty) {
-      return {
-        queries: this.queries,
-        mutations: this.mutations,
-        subscriptions: this.subscriptions,
-      };
-    }
+    const findServingResolver = (handler: ResolverTypeMetadata) => {
+      const implementation =
+        implementations.getResolverImplementationForBaseClass(handler.target);
+      if (
+        implementation &&
+        this.isHandlerServedBy(handler, implementation.target)
+      ) {
+        return implementation.target;
+      }
+      if (servingResolverSet.has(handler.target)) {
+        return undefined;
+      }
+      return resolversByBaseClass
+        .get(handler.target)
+        ?.find((resolver) => this.isHandlerServedBy(handler, resolver));
+    };
 
     const collectAllMetadata = (handlers: ResolverTypeMetadata[]) =>
       handlers.map((handler) => {
-        const classMetadata =
-          implementations.getResolverImplementationForBaseClass(handler.target);
-        return classMetadata &&
-          this.isHandlerServedBy(handler, classMetadata.target)
-          ? { ...handler, target: classMetadata.target, classMetadata }
+        const resolver = findServingResolver(handler);
+        return resolver
+          ? {
+              ...handler,
+              declaredOn: handler.target,
+              target: resolver,
+              // A resolver typed by name or not decorated has none
+              classMetadata:
+                this.metadataByTargetCollection.get(resolver).resolver,
+            }
           : handler;
       });
 

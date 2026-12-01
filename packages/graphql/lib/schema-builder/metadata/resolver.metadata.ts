@@ -25,6 +25,8 @@ export interface BaseResolverMetadata {
 }
 
 export interface ResolverTypeMetadata extends BaseResolverMetadata {
+  /** The class declaring the handler, once `target` is the resolver class that inherits it. */
+  declaredOn?: Function;
   typeFn: (type?: void) => GqlTypeReference;
   returnTypeOptions: TypeOptions;
 }
