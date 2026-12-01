@@ -93,3 +93,33 @@ it('skips values for which the filter throws synchronously', async () => {
     value: 2,
   });
 });
+
+it('rejects when "next" throws synchronously after a filtered out value', async () => {
+  let calls = 0;
+  const asyncIterator: AsyncIterator<any> = {
+    next() {
+      calls += 1;
+      if (calls > 1) {
+        throw new Error('next failed');
+      }
+      return Promise.resolve({ done: false, value: calls });
+    },
+    return() {
+      return Promise.resolve({ value: undefined, done: true });
+    },
+    throw(error) {
+      return Promise.reject(error);
+    },
+    [$$asyncIterator]() {
+      return this;
+    },
+  };
+
+  const filteredAsyncIterator = await createAsyncIterator(
+    Promise.resolve(asyncIterator),
+    () => false,
+  );
+
+  // Same outcome as when the very first "next" call throws
+  await expect(filteredAsyncIterator.next()).rejects.toThrow('next failed');
+});
