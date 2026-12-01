@@ -1,6 +1,8 @@
-import { EventEmitter } from 'events';
+import { EventEmitter, once } from 'events';
+import { createServer, Server } from 'http';
+import { AddressInfo, connect, Socket } from 'net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import {
   GqlSubscriptionService,
   GqlSubscriptionServiceOptions,
@@ -369,14 +371,16 @@ describe('GqlSubscriptionService', () => {
         expect(mockSocket.destroy).toHaveBeenCalledOnce();
       });
 
-      it('should keep an upgrade to another path that another listener answered', () => {
-        const { mockSocket } = upgradeToAnotherPath(0);
-        // the other listener's handshake response
-        mockSocket.bytesWritten += 129;
+      it.each(['data', 'readable'])(
+        'should keep an upgrade to another path that another listener reads from ("%s")',
+        (event) => {
+          const { mockSocket } = upgradeToAnotherPath(0);
+          mockSocket.on(event, () => {});
 
-        vi.advanceTimersByTime(1000);
-        expect(mockSocket.destroy).not.toHaveBeenCalled();
-      });
+          vi.advanceTimersByTime(1000);
+          expect(mockSocket.destroy).not.toHaveBeenCalled();
+        },
+      );
 
       it('should close an unclaimed upgrade that arrives with bytes already written', () => {
         // a keep-alive connection that answered a plain request first
@@ -386,12 +390,22 @@ describe('GqlSubscriptionService', () => {
         expect(mockSocket.destroy).toHaveBeenCalledOnce();
       });
 
-      it('should keep an answered upgrade that arrives with bytes already written', () => {
-        const { mockSocket } = upgradeToAnotherPath(124);
-        mockSocket.bytesWritten += 129;
+      it('should close an unclaimed upgrade that is written to afterwards', () => {
+        const { mockSocket } = upgradeToAnotherPath(0);
+        // the response to a request pipelined before the upgrade request
+        mockSocket.bytesWritten += 124;
 
         vi.advanceTimersByTime(1000);
-        expect(mockSocket.destroy).not.toHaveBeenCalled();
+        expect(mockSocket.destroy).toHaveBeenCalledOnce();
+      });
+
+      it('should close an unclaimed upgrade that the HTTP server resumed', () => {
+        const { mockSocket } = upgradeToAnotherPath(0);
+        // backpressure from pipelined requests ending after the upgrade
+        mockSocket.readableFlowing = true;
+
+        vi.advanceTimersByTime(1000);
+        expect(mockSocket.destroy).toHaveBeenCalledOnce();
       });
 
       it('should wait for "unclaimedUpgradeTimeout" before closing an unclaimed upgrade', () => {
@@ -412,6 +426,81 @@ describe('GqlSubscriptionService', () => {
 
         vi.runAllTimers();
         expect(mockSocket.destroy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('on an HTTP server shared by two services', () => {
+      const unclaimedUpgradeTimeout = 100;
+      let httpServer: Server;
+      let port: number;
+      let serverSocket: Promise<Socket>;
+      let client: Socket | WebSocket | undefined;
+
+      const closedWithin = async (ms: number) => {
+        const socket = await serverSocket;
+        return Promise.race([
+          once(socket, 'close').then(() => true),
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), ms),
+          ),
+        ]);
+      };
+
+      beforeEach(async () => {
+        // Answers once the requests pipelined behind this one have been parsed
+        httpServer = createServer((_req, res) => {
+          setImmediate(() => res.end('ok'));
+        });
+        for (const path of ['/graphql', '/admin/graphql']) {
+          new GqlSubscriptionService(
+            {
+              schema: {} as any,
+              path,
+              'graphql-ws': { unclaimedUpgradeTimeout },
+            },
+            httpServer,
+          );
+        }
+        serverSocket = once(httpServer, 'connection').then(
+          ([socket]) => socket,
+        );
+        await new Promise<void>((resolve) =>
+          httpServer.listen(0, '127.0.0.1', resolve),
+        );
+        port = (httpServer.address() as AddressInfo).port;
+      });
+
+      afterEach(async () => {
+        if (client instanceof WebSocket) {
+          client.terminate();
+        } else {
+          client?.destroy();
+        }
+        client = undefined;
+        (await serverSocket).destroy();
+        await new Promise((resolve) => httpServer.close(resolve));
+      });
+
+      it('should close an unclaimed upgrade pipelined behind a request that is still being answered', async () => {
+        client = connect(port, '127.0.0.1');
+        client.write(
+          'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n' +
+            'GET /another HTTP/1.1\r\nHost: localhost\r\n' +
+            'Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+        );
+        const [answer] = await once(client, 'data');
+        expect(answer.toString()).toMatch(/^HTTP\/1\.1 200 OK/);
+
+        expect(await closedWithin(unclaimedUpgradeTimeout * 10)).toBe(true);
+      });
+
+      it('should keep an upgrade that the service registered first has claimed', async () => {
+        client = new WebSocket(`ws://127.0.0.1:${port}/graphql`);
+        await once(client, 'open');
+
+        // Nothing is written after the handshake until the client speaks
+        expect(await closedWithin(unclaimedUpgradeTimeout * 3)).toBe(false);
+        expect(client.readyState).toBe(WebSocket.OPEN);
       });
     });
 

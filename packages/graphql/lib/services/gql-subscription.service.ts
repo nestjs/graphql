@@ -75,10 +75,9 @@ export type GraphQLWsSubscriptionsConfig = Partial<
   /**
    * How many milliseconds an upgrade request for another path is left open
    * when another `upgrade` listener on the same server may claim it. A socket
-   * that nothing has been written to by then is closed. Raise it when another
-   * listener answers the handshake late, for example after a slow
-   * authentication, or set it to `0` to leave such sockets to the other
-   * listeners entirely.
+   * that nothing reads from by then is closed. Raise it when another listener
+   * takes the socket over late, for example after a slow authentication, or
+   * set it to `0` to leave such sockets to the other listeners entirely.
    *
    * @default 1000
    */
@@ -199,15 +198,20 @@ export class GqlSubscriptionService {
       if (this.httpServer.listenerCount('upgrade') <= 1) {
         socket.destroy();
       } else if (unclaimedUpgradeTimeout > 0) {
-        // A listener that claims the socket answers the handshake, so a socket
-        // nothing has been written to by then is one that nobody claimed. The
-        // HTTP server's timeouts no longer apply after "upgrade", so it would
-        // otherwise stay open until the client hangs up. The count covers the
-        // whole connection, so on a keep-alive connection it already includes
-        // the responses to earlier requests.
-        const writtenBeforeUpgrade = socket.bytesWritten;
+        // A listener that claims the socket reads from it, so a socket that
+        // has no reader by then is one that nobody claimed. The HTTP server's
+        // timeouts no longer apply after "upgrade", and nothing notices the
+        // client hanging up on a socket that isn't read, so it would otherwise
+        // stay open for good. What has been written to the socket doesn't
+        // tell: the HTTP server still writes the responses to the requests
+        // pipelined before the upgrade, and a listener registered earlier may
+        // have answered the handshake already. Neither does "readableFlowing",
+        // as the HTTP server resumes a socket it paused for backpressure.
         setTimeout(() => {
-          if (socket.writable && socket.bytesWritten <= writtenBeforeUpgrade) {
+          const isClaimed =
+            socket.listenerCount('data') > 0 ||
+            socket.listenerCount('readable') > 0;
+          if (socket.writable && !isClaimed) {
             socket.destroy();
           }
         }, unclaimedUpgradeTimeout).unref();
