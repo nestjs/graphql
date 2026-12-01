@@ -8,7 +8,6 @@ import {
   isInterfaceType,
   isObjectType,
 } from 'graphql';
-import { getUseFieldMiddleware } from '../decorators/use-field-middleware.decorator.js';
 import {
   FIELD_RESOLVER_COMPOSITION_METADATA,
   RESOLVER_REFERENCE_KEY,
@@ -18,6 +17,7 @@ import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { ObjectTypeMetadata } from '../schema-builder/metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../schema-builder/utils/get-interfaces-array.util.js';
+import { getTypeFieldMiddleware } from '../schema-builder/utils/get-type-field-middleware.util.js';
 import { getTypeTarget } from '../schema-builder/utils/type-target.util.js';
 import { decorateFieldResolverWithMiddleware } from './decorate-field-resolver.util.js';
 
@@ -547,7 +547,7 @@ function getModelFieldMiddleware(
   );
   return field
     ? (field.middleware ?? []).concat(
-        getUseFieldMiddleware(field.target?.prototype, field.name),
+        getTypeFieldMiddleware(field, metadata.target),
       )
     : [];
 }

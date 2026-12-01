@@ -128,6 +128,57 @@ export class Memo implements Document {
   owner: string;
 }
 
+// An interface that adds middleware to a field it inherits from `Document`.
+@InterfaceType({ implements: () => [Document] })
+export abstract class SignedDocument extends Document {
+  @UseFieldMiddleware(wrap('signed'))
+  declare owner: string;
+}
+
+// Implements `SignedDocument` without extending it.
+@ObjectType({ implements: () => [SignedDocument, Document] })
+export class Contract implements SignedDocument {
+  owner: string;
+}
+
+@ObjectType()
+export class Author {
+  @Field()
+  email: string;
+
+  @Field()
+  phone: string;
+}
+
+// Adds middleware to the inherited fields, one of which is served by a field
+// resolver of the parent type.
+@ObjectType()
+export class Editor extends Author {
+  @UseFieldMiddleware(wrap('editor'))
+  declare email: string;
+
+  @UseFieldMiddleware(wrap('editor'))
+  declare phone: string;
+}
+
+@Resolver(() => Author)
+export class AuthorResolver {
+  @Query(() => Author)
+  author(): Author {
+    return { email: 'value', phone: 'value' };
+  }
+
+  @Query(() => Editor)
+  editor(): Editor {
+    return { email: 'value', phone: 'value' };
+  }
+
+  @ResolveField(() => String)
+  email(@Parent() author: Author): string {
+    return author.email;
+  }
+}
+
 @Resolver(() => Document)
 export class DocumentResolver {
   @Query(() => Payslip)
@@ -137,6 +188,11 @@ export class DocumentResolver {
 
   @Query(() => Memo)
   memo(): Memo {
+    return { owner: 'value' };
+  }
+
+  @Query(() => Contract)
+  contract(): Contract {
     return { owner: 'value' };
   }
 
@@ -226,7 +282,7 @@ export class FieldMiddlewareAppModule {
             : undefined,
         }),
       ],
-      providers: [ItemResolver, DocumentResolver, LoggingGuard],
+      providers: [ItemResolver, DocumentResolver, AuthorResolver, LoggingGuard],
     };
   }
 }

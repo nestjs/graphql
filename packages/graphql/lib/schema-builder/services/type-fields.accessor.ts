@@ -7,12 +7,7 @@ import {
   GraphQLInterfaceType,
   GraphQLObjectType,
 } from 'graphql';
-import {
-  getUseFieldMiddleware,
-  hasOwnUseFieldMiddleware,
-} from '../../decorators/use-field-middleware.decorator.js';
 import { BuildSchemaOptions } from '../../interfaces/index.js';
-import { FieldMiddleware } from '../../interfaces/field-middleware.interface.js';
 import { decorateFieldResolverWithMiddleware } from '../../utils/decorate-field-resolver.util.js';
 import { PropertyMetadata } from '../metadata/index.js';
 import { InterfaceMetadata } from '../metadata/interface.metadata.js';
@@ -20,6 +15,7 @@ import { cloneDefaultValue } from '../helpers/clone-default-value.helper.js';
 import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { getTypeFieldMiddleware } from '../utils/get-type-field-middleware.util.js';
 
 @Injectable()
 export class TypeFieldsAccessor {
@@ -87,10 +83,11 @@ export class TypeFieldsAccessor {
   }
 
   /**
-   * Returns the fields that `host` inherits from its parent type. A member
-   * that `host` decorates with `@UseFieldMiddleware()`, without declaring it
-   * again with `@Field()`, gets a resolver built for `host`, so that the
-   * middleware it adds runs as well.
+   * Returns the fields that `host` inherits from its parent type. A property
+   * field gets a resolver built for `host`, so that the middleware that `host`,
+   * or an interface it implements, adds to the member with
+   * `@UseFieldMiddleware()` (without declaring it again with `@Field()`) runs
+   * as well.
    */
   extractInheritedFields(
     parent: GraphQLInterfaceType | GraphQLObjectType,
@@ -101,7 +98,7 @@ export class TypeFieldsAccessor {
 
     for (const key in fieldsConfig) {
       const field = this.resolverProperties.get(fieldsConfig[key].resolve);
-      if (field && hasOwnUseFieldMiddleware(host.prototype, field.name)) {
+      if (field) {
         fieldsConfig[key].resolve = this.createFieldResolver(
           field,
           options,
@@ -170,7 +167,7 @@ export class TypeFieldsAccessor {
     };
     const middlewareFunctions = (options.fieldMiddleware || []).concat(
       field.middleware || [],
-      this.getUseFieldMiddleware(field, host),
+      getTypeFieldMiddleware(field, host),
     );
     const rootResolveFnFactory = (root: TSource) => () =>
       rootFieldResolver(root);
@@ -187,25 +184,6 @@ export class TypeFieldsAccessor {
 
     this.resolverProperties.set(resolve, field);
     return resolve;
-  }
-
-  private getUseFieldMiddleware(
-    field: PropertyMetadata,
-    host: Function,
-  ): FieldMiddleware[] {
-    // The list of a subclass extends the list of the class it inherits the
-    // member from (see `@UseFieldMiddleware()`).
-    if (
-      !field.target ||
-      host === field.target ||
-      host.prototype instanceof field.target
-    ) {
-      return getUseFieldMiddleware(host.prototype, field.name);
-    }
-    // The field is declared by an interface that `host` implements.
-    return getUseFieldMiddleware(field.target.prototype, field.name).concat(
-      getUseFieldMiddleware(host.prototype, field.name),
-    );
   }
 
   /**
