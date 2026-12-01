@@ -29,6 +29,7 @@ import {
   ValidationContext,
   ValidationRule,
 } from 'graphql';
+import { STATUS_CODES } from 'http';
 import omit from 'lodash.omit';
 import { GraphiQLPlaygroundPlugin } from '../graphiql/graphiql-playground.plugin.js';
 import { GraphiQLOptions } from '../graphiql/interfaces/graphiql-options.interface.js';
@@ -626,8 +627,18 @@ export abstract class ApolloBaseDriver<
       let error: GraphQLError;
 
       const httpStatus = exceptionRef.getStatus();
+      let message = exceptionRef.message;
+      let response = exceptionRef.getResponse();
+      // An Error given as the response (e.g. "new BadGatewayException(err)")
+      // is not meant for the client: its properties may hold, for instance,
+      // the outbound request of an HTTP client error. As the HTTP adapters
+      // do, send the standard message and body of the status instead.
+      if (response instanceof Error) {
+        message = STATUS_CODES[httpStatus] ?? 'Error';
+        response = { statusCode: httpStatus, message };
+      }
       if (httpStatus in apolloPredefinedExceptions) {
-        error = new GraphQLError(exceptionRef.message, {
+        error = new GraphQLError(message, {
           path: formattedError.path,
           extensions: {
             ...formattedError.extensions,
@@ -635,7 +646,7 @@ export abstract class ApolloBaseDriver<
           },
         });
       } else {
-        error = new GraphQLError(exceptionRef.message, {
+        error = new GraphQLError(message, {
           path: formattedError.path,
           extensions: {
             ...formattedError.extensions,
@@ -644,7 +655,6 @@ export abstract class ApolloBaseDriver<
           },
         });
       }
-      const response = exceptionRef.getResponse();
       if (response) {
         error.extensions['originalError'] = response;
       }
