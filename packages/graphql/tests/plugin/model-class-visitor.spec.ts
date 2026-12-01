@@ -466,3 +466,38 @@ export class ClassA {
     expect(actual).toContain('singleEnum: { type: () => SingleEnum }');
   });
 });
+
+describe('API model properties: arrays of optional items', () => {
+  it('should keep the array depth when the item type is a union with undefined', () => {
+    const source = `
+type Maybe<T> = T | undefined;
+
+@InputType()
+export class Guest {
+    name: string;
+}
+
+@InputType()
+export class InviteInput {
+    teamIds: Maybe<string>[];
+    scores: (number | undefined)[];
+    matrix: Maybe<string>[][];
+    guests: Maybe<Guest>[];
+    optionalIds?: Maybe<string>[];
+
+    @Field()
+    tags: Maybe<string>[];
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('teamIds: { type: () => [String] }');
+    expect(actual).toContain('scores: { type: () => [Number] }');
+    expect(actual).toContain('matrix: { type: () => [[String]] }');
+    expect(actual).toMatch(/guests: \{ type: \(\) => \[(\w+\.)?Guest\] \}/);
+    expect(actual).toContain(
+      'optionalIds: { nullable: true, type: () => [String] }',
+    );
+    expect(actual).toContain('Field(() => [String], {})');
+  });
+});
