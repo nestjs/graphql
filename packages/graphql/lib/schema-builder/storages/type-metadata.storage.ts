@@ -9,6 +9,7 @@ import {
   MAPPED_TYPE_METADATA,
   METADATA_FACTORY_NAME,
 } from '../../plugin/plugin-constants.js';
+import { createResolverHostLookup } from '../../utils/resolver-host-lookup.util.js';
 import { MetadataByTargetCollection } from '../collections/index.js';
 import { CannotDetermineHostTypeError } from '../errors/cannot-determine-host-type.error.js';
 import { UndefinedResolverTypeError } from '../errors/undefined-resolver-type.error.js';
@@ -18,6 +19,7 @@ import {
   ClassDirectiveMetadata,
   ClassExtensionsMetadata,
   ClassMetadata,
+  DirectiveMetadata,
   EnumMetadata,
   FieldResolverMetadata,
   MethodArgsMetadata,
@@ -46,6 +48,14 @@ export class TypeMetadataStorageHost {
     subscriptions: Array<ResolverTypeMetadata>;
   };
   private fieldResolvers = new Array<FieldResolverMetadata>();
+  private fieldResolversByHost = new Map<
+    ClassMetadata,
+    Map<string, FieldResolverMetadata>
+  >();
+  private findFieldResolverHost?: (
+    type: ClassMetadata,
+    fieldName: string,
+  ) => ClassMetadata | undefined;
   private readonly enums = new Array<EnumMetadata>();
   private readonly unions = new Array<UnionMetadata>();
   private readonly metadataByTargetCollection =
@@ -585,6 +595,79 @@ export class TypeMetadataStorageHost {
       });
       host.properties = properties;
     });
+
+    this.fieldResolversByHost = handlersByHost;
+    this.findFieldResolverHost = createResolverHostLookup<ClassMetadata>(
+      (type) => this.getSupertypesMetadata(type),
+      (type, fieldName) => !!handlersByHost.get(type)?.has(fieldName),
+    );
+  }
+
+  /**
+   * The `field` that `type` serves, with the metadata of the `@ResolveField()` handler of a
+   * supertype that the field resolver binder binds on it (see `createResolverHostLookup()`).
+   *
+   * The binder runs that handler whichever declaration of the field the type ends up with (its
+   * own, or the one of another interface it lists later), so the handler's arguments apply, and its
+   * extensions, directives and complexity fill what that declaration leaves unset. The type,
+   * nullability, description and deprecation of the declaration are kept, as are the values it
+   * sets itself. The host type of the handler already serves it (see
+   * `compileFieldResolverMetadata()`).
+   */
+  withBoundFieldResolver(
+    type: ClassMetadata,
+    field: PropertyMetadata,
+  ): PropertyMetadata {
+    const host = this.findFieldResolverHost?.(type, field.schemaName);
+    if (!host || host === type) {
+      return field;
+    }
+    const item = this.fieldResolversByHost.get(host).get(field.schemaName);
+    const directives = field.directives ?? [];
+    const directiveNames = new Set(directives.map(getDirectiveName));
+    return {
+      ...field,
+      complexity: field.complexity ?? item.complexity,
+      methodArgs:
+        item.methodArgs?.length > 0 ? item.methodArgs : field.methodArgs,
+      directives: [
+        ...directives,
+        ...(item.directives ?? []).filter(
+          (directive) => !directiveNames.has(getDirectiveName(directive)),
+        ),
+      ],
+      extensions: { ...item.extensions, ...field.extensions },
+    };
+  }
+
+  /**
+   * The interfaces `type` implements and the object or interface type its class extends, in the
+   * order the field resolver binder reads them.
+   */
+  private getSupertypesMetadata(type: ClassMetadata): ClassMetadata[] {
+    const getInterfaces = (metadata: ClassMetadata) =>
+      getInterfacesArray((metadata as ObjectTypeMetadata).interfaces)
+        .map((interfaceRef) => this.getObjectOrInterfaceMetadata(interfaceRef))
+        .filter(Boolean);
+
+    const supertypes = getInterfaces(type);
+    for (
+      let classRef = Object.getPrototypeOf(type.target);
+      classRef?.prototype;
+      classRef = Object.getPrototypeOf(classRef)
+    ) {
+      const parent = this.getObjectOrInterfaceMetadata(classRef);
+      if (!parent) {
+        continue;
+      }
+      if (!parent.isAbstract) {
+        supertypes.push(parent);
+        break;
+      }
+      // An abstract type is not in the schema, its interfaces are
+      supertypes.push(...getInterfaces(parent));
+    }
+    return [...new Set(supertypes)];
   }
 
   /**
@@ -852,6 +935,11 @@ export class TypeMetadataStorageHost {
       subscriptions: collectAllMetadata(this.subscriptions),
     };
   }
+}
+
+/** The name of a directive, e.g. "auth" for `@auth(role: "admin")`. */
+function getDirectiveName({ sdl }: DirectiveMetadata): string {
+  return /^\s*@(\w+)/.exec(sdl)?.[1] ?? sdl;
 }
 
 const globalRef = global as any;

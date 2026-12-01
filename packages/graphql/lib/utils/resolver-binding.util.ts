@@ -20,6 +20,7 @@ import { getInterfacesArray } from '../schema-builder/utils/get-interfaces-array
 import { getTypeFieldMiddleware } from '../schema-builder/utils/get-type-field-middleware.util.js';
 import { getTypeTarget } from '../schema-builder/utils/type-target.util.js';
 import { decorateFieldResolverWithMiddleware } from './decorate-field-resolver.util.js';
+import { createResolverHostLookup } from './resolver-host-lookup.util.js';
 
 /**
  * Metadata that a field resolver decorated with field middleware can carry
@@ -262,49 +263,6 @@ export function inheritResolversFromInterfaces(
         }
       });
     });
-}
-
-/**
- * Returns a function that finds the type whose resolver of a field is bound
- * to a type: the type itself if it has one or else, among its supertypes
- * that have one, the most specific. Among unrelated supertypes, the parent
- * class wins over interfaces, and the interface listed last wins over the others.
- */
-function createResolverHostLookup(
-  getSupertypes: (typeName: string) => string[],
-  hasResolver: HasResolverFn,
-) {
-  const ancestorsByType = new Map<string, string[]>();
-  const getAncestors = (typeName: string): string[] => {
-    if (!ancestorsByType.has(typeName)) {
-      const ancestors: string[] = [];
-      const queue = [typeName];
-      while (queue.length > 0) {
-        for (const supertype of getSupertypes(queue.shift())) {
-          if (supertype !== typeName && !ancestors.includes(supertype)) {
-            ancestors.push(supertype);
-            queue.push(supertype);
-          }
-        }
-      }
-      ancestorsByType.set(typeName, ancestors);
-    }
-    return ancestorsByType.get(typeName);
-  };
-
-  return (typeName: string, fieldName: string): string | undefined => {
-    if (hasResolver(typeName, fieldName)) {
-      return typeName;
-    }
-    const candidates = getAncestors(typeName).filter((ancestor) =>
-      hasResolver(ancestor, fieldName),
-    );
-    const mostSpecific = candidates.filter(
-      (candidate) =>
-        !candidates.some((other) => getAncestors(other).includes(candidate)),
-    );
-    return mostSpecific[mostSpecific.length - 1];
-  };
 }
 
 function hasOwnResolver(

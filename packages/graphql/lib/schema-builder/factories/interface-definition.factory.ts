@@ -214,7 +214,12 @@ export class InterfaceDefinitionFactory {
             ),
         );
       }
-      properties = properties.concat(metadata.properties);
+      // With the metadata of the field resolver of a supertype it runs
+      properties = properties
+        .concat(metadata.properties)
+        .map((field) =>
+          TypeMetadataStorage.withBoundFieldResolver(metadata, field),
+        );
 
       properties.forEach((field) => {
         const type = this.outputTypeFactory.create(

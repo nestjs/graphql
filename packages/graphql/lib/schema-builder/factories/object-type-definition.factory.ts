@@ -12,6 +12,7 @@ import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
 import { OrphanedReferenceRegistry } from '../services/orphaned-reference.registry.js';
 import { TypeFieldsAccessor } from '../services/type-fields.accessor.js';
 import { TypeDefinitionsStorage } from '../storages/type-definitions.storage.js';
+import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
 import { setTypeTarget } from '../utils/type-target.util.js';
 import { ArgsFactory } from './args.factory.js';
@@ -125,7 +126,12 @@ export class ObjectTypeDefinitionFactory {
             ),
         );
       }
-      properties = properties.concat(metadata.properties);
+      // With the metadata of the field resolver of a supertype it runs
+      properties = properties
+        .concat(metadata.properties)
+        .map((field) =>
+          TypeMetadataStorage.withBoundFieldResolver(metadata, field),
+        );
 
       properties.forEach((field: PropertyMetadata) => {
         const type = this.outputTypeFactory.create(
