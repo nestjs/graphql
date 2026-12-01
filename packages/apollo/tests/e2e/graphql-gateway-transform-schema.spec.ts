@@ -175,6 +175,29 @@ describe('GraphQL Gateway transformSchema', () => {
         );
       });
 
+    // Apollo Server resolves no operation for an empty `operationName`,
+    // while the gateway would take it for an absent one and run the
+    // document's only operation.
+    await request(gatewayApp.getHttpServer())
+      .post('/graphql')
+      .send({
+        operationName: '',
+        query: 'mutation { publishPost(id: "1", publishDate: 500) { id } }',
+      })
+      .expect(400)
+      .expect((res) => {
+        expect(res.body.data).toBeUndefined();
+        expect(res.body.errors?.[0]?.message).toBe(
+          'Unknown operation named "".',
+        );
+      });
+    await request(gatewayApp.getHttpServer())
+      .post('/graphql')
+      .send({ query: '{ getPosts { id publishDate } }' })
+      .expect((res) => {
+        expect(res.body.data.getPosts).toEqual([{ id: '1', publishDate: 0 }]);
+      });
+
     const getPostsByType = (type: string) =>
       request(gatewayApp.getHttpServer()).post('/graphql').send({
         query: 'query ($type: PostType) { getPosts(type: $type) { id } }',
