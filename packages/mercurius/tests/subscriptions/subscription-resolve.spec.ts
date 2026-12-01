@@ -146,6 +146,62 @@ describe('Subscriptions with a "resolve" option', () => {
     });
   });
 
+  it('should not run "resolve" for a root field that was not subscribed to', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const testClient = createMercuriusTestClient(
+        app.getHttpAdapter().getInstance(),
+      );
+      testClient
+        .subscribe({
+          // Only the first root field is passed to "subscribe" (and so to the
+          // enhancers of the handler)
+          query: gql`
+            subscription {
+              newNotification(id: "1") {
+                id
+              }
+              other: newNotification(id: "2") {
+                id
+              }
+            }
+          `,
+          headers: { authorization: 'Bearer test' },
+          onData(response) {
+            try {
+              expect(response.data).toBeNull();
+              expect(response.errors).toHaveLength(1);
+              expect(response.errors[0]).toMatchObject({
+                message:
+                  '"newNotification" can only be resolved for the events of an active subscription.',
+                path: ['other'],
+              });
+              resolve();
+            } catch (e) {
+              reject(e);
+            }
+          },
+        })
+        .then(() => {
+          // timeout needed to allow the subscription to be established
+          setTimeout(
+            () =>
+              pubsub.publish({
+                topic: 'newNotification',
+                payload: {
+                  newNotification: {
+                    id: '1',
+                    recipient: 'test',
+                    message: 'Hello ws',
+                  },
+                },
+              }),
+            1000,
+          );
+        })
+        .catch(reject);
+    });
+  });
+
   it('should not run "resolve" for a subscription sent over HTTP', async () => {
     const response = await app
       .getHttpAdapter()

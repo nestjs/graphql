@@ -383,14 +383,21 @@ export class ResolversExplorerService extends BaseExplorerService {
     // request (e.g., an HTTP POST) without ever calling "subscribe", so
     // without the guards (and other enhancers) of the handler. The events of
     // a subscription are resolved with the context passed to "subscribe":
-    // only resolve those of an operation whose "subscribe" completed.
-    const subscribedContexts = new WeakSet<object>();
+    // only resolve those of an operation whose "subscribe" completed, and only
+    // for the root field it completed for. graphql-js "subscribe()" calls
+    // "subscribe" for the first root field alone, but resolves every root
+    // field of the document for each event, and not every transport rejects
+    // a document with several of them (e.g., Mercurius over WebSocket).
+    const subscribedFields = new WeakMap<object, Set<string | number>>();
     const createTrackedSubscribeContext = () => {
       const subscribe = createSubscribeContext();
       return async (...args: unknown[]) => {
         const eventStream = await subscribe(...args);
-        if (isObjectLike(args[2])) {
-          subscribedContexts.add(args[2]);
+        const context = args[2];
+        if (isObjectLike(context)) {
+          const fields = subscribedFields.get(context) ?? new Set();
+          fields.add((args[3] as GraphQLResolveInfo | undefined)?.path?.key);
+          subscribedFields.set(context, fields);
         }
         return eventStream;
       };
@@ -398,8 +405,16 @@ export class ResolversExplorerService extends BaseExplorerService {
     const resolve = subscriptionOptions?.resolve;
     const resolveFunc =
       resolve &&
-      ((payload: unknown, args: unknown, context: unknown, info: unknown) => {
-        if (!isObjectLike(context) || !subscribedContexts.has(context)) {
+      ((
+        payload: unknown,
+        args: unknown,
+        context: unknown,
+        info: GraphQLResolveInfo,
+      ) => {
+        if (
+          !isObjectLike(context) ||
+          !subscribedFields.get(context)?.has(info?.path?.key)
+        ) {
           throw new GraphQLError(
             `"${resolverMetadata.name}" can only be resolved for the events of an active subscription.`,
             { extensions: { code: 'BAD_REQUEST' } },

@@ -573,6 +573,21 @@ describe('ResolversExplorerService', () => {
       );
     });
 
+    it('should not resolve another root field of an operation whose "subscribe" succeeded', async () => {
+      const callback = createCallback(() => 'eventStream');
+      const context = {};
+      const subscribedInfo = { operation: {}, path: { key: 'changed' } } as any;
+      const aliasInfo = { operation: {}, path: { key: 'other' } } as any;
+
+      await callback.subscribe(undefined, {}, context, subscribedInfo);
+      expect(() => callback.resolve('event', {}, context, aliasInfo)).toThrow(
+        '"changed" can only be resolved for the events of an active subscription.',
+      );
+      expect(callback.resolve('event', {}, context, subscribedInfo)).toBe(
+        'instance:event',
+      );
+    });
+
     it('should not resolve an operation whose "subscribe" failed', async () => {
       const callback = createCallback(() => {
         throw new Error('Forbidden resource');
