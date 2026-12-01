@@ -126,6 +126,29 @@ class ChainedInput {
   c?: string;
 }
 
+@ArgsType()
+class ChainedArgs {
+  // the schema name of one property is the class name of another
+  @Field(() => String, { name: 'a', nullable: true })
+  b?: string;
+
+  @Field(() => String, { name: 'b', nullable: true })
+  c?: string;
+}
+
+@ArgsType()
+class TargetUserArgs {
+  @Field(() => Int, { name: 'id' })
+  userId: number;
+}
+
+@ArgsType()
+class AuditArgs {
+  // the class name of this property is the schema name of the one above
+  @Field(() => String, { name: 'request_id', nullable: true })
+  id?: string;
+}
+
 @InputType()
 class NestingInput {
   // no renamed field of its own, only the nested type has one
@@ -182,6 +205,14 @@ class AnotherObjectResolver {
   @Query(() => String)
   chained(@Args('input') input: ChainedInput): string {
     return JSON.stringify(input, Object.keys(input).sort());
+  }
+
+  @Query(() => String)
+  severalArgsClasses(
+    @Args() target: TargetUserArgs,
+    @Args() audit: AuditArgs,
+  ): string {
+    return JSON.stringify({ userId: target.userId, id: audit.id });
   }
 
   @Query(() => String)
@@ -373,6 +404,21 @@ describe('Renamed args (@Field({ name }) on @ArgsType/@InputType classes)', () =
     });
   });
 
+  it('should not let the rename of one args class overwrite the argument of another', async () => {
+    const response = await apolloClient.executeOperation({
+      query: gql`
+        {
+          severalArgsClasses(id: 7, request_id: "everyone")
+        }
+      `,
+    });
+
+    // "id" belongs to "TargetUserArgs#userId" and "request_id" to "AuditArgs#id"
+    expectSingleResult(response).toEqual({
+      severalArgsClasses: JSON.stringify({ userId: 7, id: 'everyone' }),
+    });
+  });
+
   it('should map a list-typed named argument', async () => {
     const response = await apolloClient.executeOperation({
       query: gql`
@@ -498,6 +544,19 @@ class SubscriptionArgsResolver {
   probedLegacy(@Args() _args: SomeArgsClass) {
     return pubSub.asyncIterableIterator('probedLegacy');
   }
+
+  @Subscription(() => Probe, {
+    // "b" is the property of the "a" argument and the schema name of another
+    // one: both callbacks have to read the former, as the method below does
+    filter: (payload, variables: ChainedArgs) =>
+      !variables.b || payload.probedChained === variables.b,
+    resolve: (payload, args: ChainedArgs): Probe => ({
+      json: JSON.stringify({ payload: payload.probedChained, args }),
+    }),
+  })
+  probedChained(@Args() _args: ChainedArgs) {
+    return pubSub.asyncIterableIterator('probedChained');
+  }
 }
 
 describe('Renamed args of a subscription', () => {
@@ -563,6 +622,28 @@ describe('Renamed args of a subscription', () => {
 
     expect((await delivered).value.data).toEqual({
       probedLegacy: { json: 'a' },
+    });
+    await stream.return();
+  });
+
+  it('should not hand the callbacks another argument under a property name', async () => {
+    const { schema } = app.get(GraphQLSchemaHost);
+    const stream = (await subscribe({
+      schema,
+      document: parse('subscription { probedChained(b: "a") { json } }'),
+      contextValue: {},
+    })) as AsyncIterableIterator<ExecutionResult>;
+
+    const delivered = stream.next();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await pubSub.publish('probedChained', { probedChained: 'b' });
+    await pubSub.publish('probedChained', { probedChained: 'a' });
+
+    // the "a" argument was omitted, so the "b" property restricts nothing
+    expect((await delivered).value.data).toEqual({
+      probedChained: {
+        json: JSON.stringify({ payload: 'b', args: { c: 'a' } }),
+      },
     });
     await stream.return();
   });
