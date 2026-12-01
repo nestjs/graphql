@@ -66,6 +66,49 @@ export abstract class AbstractGraphQLDriver<
     return createSubscribeContext();
   }
 
+  /**
+   * For a route registered on the Fastify instance rather than through the
+   * adapter. The router matches a route parameter with an empty path segment
+   * ("/tenants//graphql"), which the paths of Nest middleware do not, so such
+   * a request would be served without the middleware bound to the route. Like
+   * the adapter does for its own routes, passes it to the not-found handler.
+   * Only the wildcard ("*") may be empty.
+   *
+   * The URL is joined from `pathSegments` (e.g. a plugin prefix and a path).
+   * Does nothing for an instance that has no hooks (another platform).
+   */
+  protected rejectEmptyPathParams(
+    app: unknown,
+    ...pathSegments: Array<string | undefined>
+  ) {
+    const url = `/${pathSegments.filter(Boolean).join('/')}`.replace(
+      /\/{2,}/g,
+      '/',
+    );
+    const addHook = (app as { addHook?: unknown } | undefined)?.addHook;
+    if (typeof addHook !== 'function' || !url.includes(':')) {
+      return;
+    }
+    // Compared without the ending slash: a route registered for a prefix
+    // alone ("/" below the "prefix" of a plugin) has either form
+    const routeUrl = normalizeRoutePath(url);
+    addHook.call(
+      app,
+      'onRequest',
+      (request: any, reply: any, done: () => void) => {
+        if (normalizeRoutePath(request.routeOptions?.url) === routeUrl) {
+          for (const [name, value] of Object.entries(request.params ?? {})) {
+            if (value === '' && name !== '*') {
+              reply.callNotFound();
+              return;
+            }
+          }
+        }
+        done();
+      },
+    );
+  }
+
   protected getNormalizedPath(options: TOptions): string {
     return this.applyGlobalPrefix(options.path, options);
   }

@@ -465,6 +465,7 @@ export abstract class ApolloBaseDriver<
 
     await server.start();
 
+    this.rejectEmptyPathParams(app, path);
     app.route({
       url: path,
       method: ['GET', 'POST', 'OPTIONS'],

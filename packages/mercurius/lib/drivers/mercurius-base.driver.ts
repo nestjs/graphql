@@ -25,6 +25,8 @@ export abstract class MercuriusBaseDriver<
 
   public async mergeDefaultOptions(options: T): Promise<T> {
     options = await super.mergeDefaultOptions(options);
+    // Before Mercurius registers its routes, under its own "prefix" option
+    this.rejectEmptyPathParams(this.instance, options.prefix, options.path);
     this.wrapContextResolver(options);
     this.applyIntrospectionOption(options);
     return options;
