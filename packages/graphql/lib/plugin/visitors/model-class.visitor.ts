@@ -286,6 +286,12 @@ export class ModelClassVisitor {
           );
         } catch (e) {
           // omit error
+          this.logMemberError(
+            member,
+            e,
+            pluginOptions,
+            'its "@Field()" decorator is left as written',
+          );
         }
       }
 
@@ -348,11 +354,38 @@ export class ModelClassVisitor {
           );
         } catch (e) {
           // omit error
+          this.logMemberError(
+            member,
+            e,
+            pluginOptions,
+            'it is not added to the metadata',
+          );
         }
       }
     });
 
     return f.createObjectLiteralExpression(properties);
+  }
+
+  private logMemberError(
+    member: ts.PropertyDeclaration | ts.GetAccessorDeclaration,
+    error: unknown,
+    pluginOptions: PluginOptions,
+    consequence: string,
+  ) {
+    if (!pluginOptions.debug) {
+      return;
+    }
+    let memberName = '';
+    try {
+      memberName = member.name.getText();
+    } catch {
+      // a synthesized node has no source text
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    pluginDebugLogger.debug(
+      `Could not process the member "${memberName}", so ${consequence}: ${reason}`,
+    );
   }
 
   private updateClassDeclaration(

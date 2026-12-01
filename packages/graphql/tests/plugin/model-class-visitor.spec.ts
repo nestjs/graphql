@@ -3,6 +3,8 @@ import * as ts from 'typescript';
 import { InputType, InterfaceType, ObjectType } from '../../lib/index.js';
 import { before } from '../../lib/plugin/compiler-plugin.js';
 import { PluginOptions } from '../../lib/plugin/merge-options.js';
+import { pluginDebugLogger } from '../../lib/plugin/plugin-debug-logger.js';
+import { ModelClassVisitor } from '../../lib/plugin/visitors/model-class.visitor.js';
 import {
   createCatDtoAltText,
   createCatDtoTextAltTranspiled,
@@ -464,6 +466,58 @@ export class ClassA {
     const actual = transpile(source, {});
     expect(actual).toContain('multipleEnum: { type: () => MultipleEnum }');
     expect(actual).toContain('singleEnum: { type: () => SingleEnum }');
+  });
+});
+
+describe('API model properties: members the plugin cannot process', () => {
+  const source = `
+@ObjectType()
+class Model {
+   @Field()
+   decorated: string;
+
+   undecorated: string;
+}
+`;
+
+  beforeEach(() => {
+    vi.spyOn(
+      ModelClassVisitor.prototype as any,
+      'createFieldMetadata',
+    ).mockImplementation(() => {
+      throw new Error('Unsupported type');
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should leave the members as written and log the error in debug mode', () => {
+    const debug = vi
+      .spyOn(pluginDebugLogger, 'debug')
+      .mockImplementation(() => undefined);
+
+    const actual = transpile(source, { debug: true });
+
+    expect(actual).toContain('Field()');
+    expect(actual).toContain('return {};');
+    expect(debug).toHaveBeenCalledWith(
+      'Could not process the member "decorated", so its "@Field()" decorator is left as written: Unsupported type',
+    );
+    expect(debug).toHaveBeenCalledWith(
+      'Could not process the member "undecorated", so it is not added to the metadata: Unsupported type',
+    );
+  });
+
+  it('should not log the error outside of debug mode', () => {
+    const debug = vi
+      .spyOn(pluginDebugLogger, 'debug')
+      .mockImplementation(() => undefined);
+
+    transpile(source, {});
+
+    expect(debug).not.toHaveBeenCalled();
   });
 });
 
