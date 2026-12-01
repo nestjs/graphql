@@ -116,8 +116,10 @@ export function ResolveField(
 
     options = isObject(options)
       ? {
-          name: propertyName,
           ...options,
+          // The handler is bound by "propertyName" (see above), so the schema
+          // field has to carry that name too, whatever "options.name" holds
+          name: propertyName,
         }
       : propertyName
       ? { name: propertyName }
