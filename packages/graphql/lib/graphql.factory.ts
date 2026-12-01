@@ -23,6 +23,7 @@ import {
   ScalarsExplorerService,
 } from './services/index.js';
 import { extend, removeTempField } from './utils/index.js';
+import { joinTypeDefs } from './utils/join-type-defs.util.js';
 import {
   createFieldResolverBinder,
   inheritResolversFromInterfaces,
@@ -113,7 +114,7 @@ export class GraphQLFactory {
     const executableSchemaConfig = {
       resolvers: executableResolvers,
       typeDefs: gql`
-        ${options.typeDefs}
+        ${joinTypeDefs(options.typeDefs)}
       `,
       resolverValidationOptions: options.resolverValidationOptions,
       inheritResolversFromInterfaces: options.inheritResolversFromInterfaces,
@@ -249,7 +250,7 @@ export class GraphQLFactory {
     };
     const tsFile = await this.graphqlAstExplorer.explore(
       gql`
-        ${typeDefs}
+        ${joinTypeDefs(typeDefs)}
       `,
       options.definitions.path,
       options.definitions.outputAs,

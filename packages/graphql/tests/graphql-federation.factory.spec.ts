@@ -92,6 +92,24 @@ describe('GraphQLFederationFactory', () => {
       expect(resolvers.Query.echo).toHaveBeenCalled();
     });
 
+    it('should keep the first line of a "typeDefs" element that follows a trailing comment', async () => {
+      resolverExplorer.explore.mockReturnValueOnce({});
+      scalarExplorer.explore.mockReturnValueOnce([]);
+
+      // SDL unique to this test: graphql-tag caches documents by their text
+      // with commas and whitespace collapsed
+      const schema = await graphqlFederationFactory.generateSchema({
+        typeDefs: [
+          'type Query { federatedTrailingCommentEcho: String }\n# no line break',
+          'extend type Query { federatedTrailingCommentPing: String }',
+        ],
+      });
+
+      expect(schema.getQueryType()!.getFields()).toHaveProperty(
+        'federatedTrailingCommentPing',
+      );
+    });
+
     it('should merge the "resolvers" option with the discovered resolvers field by field', async () => {
       const email = vi.fn();
       const displayName = vi.fn();

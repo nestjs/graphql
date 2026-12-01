@@ -28,6 +28,7 @@ import {
 import { gql } from 'graphql-tag';
 import { createRequire } from 'module';
 import { RESOLVER_REFERENCE_KEY } from '../graphql.constants.js';
+import { joinTypeDefs } from '../utils/join-type-defs.util.js';
 import { GraphQLSchemaBuilder } from '../graphql-schema.builder.js';
 import {
   AutoSchemaFileValue,
@@ -115,7 +116,7 @@ export class GraphQLFederationFactory {
       schema: buildSubgraphSchema([
         {
           typeDefs: gql`
-            ${options.typeDefs}
+            ${joinTypeDefs(options.typeDefs)}
           `,
           resolvers: this.getReferenceResolvers(resolvers),
         },
