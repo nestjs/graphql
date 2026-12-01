@@ -27,8 +27,9 @@ export const GraphQLTimestamp = new GraphQLScalarType({
   name: 'Timestamp',
   description:
     '`Date` type as integer. Type represents date and time as number of milliseconds from start of UNIX epoch.',
-  serialize(value: Date) {
-    return value instanceof Date ? value.getTime() : null;
+  // See "GraphQLISODateTime": default values are serialized as well.
+  serialize(value: unknown) {
+    return coerceTimestamp(value).getTime();
   },
   parseValue(value: unknown) {
     return coerceTimestamp(value);

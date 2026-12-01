@@ -1,5 +1,7 @@
+import { mapSchema } from '@graphql-tools/utils';
 import {
   graphqlSync,
+  GraphQLInputObjectType,
   GraphQLList,
   GraphQLNonNull,
   GraphQLObjectType,
@@ -7,6 +9,7 @@ import {
   GraphQLSchema,
   GraphQLString,
   Kind,
+  printSchema,
   ValueNode,
 } from 'graphql';
 import {
@@ -78,6 +81,28 @@ describe('GraphQLISODateTime', () => {
       }),
     );
   });
+
+  it('should serialize whatever it parses', () => {
+    const date = new Date('2019-12-03T09:54:33Z');
+    for (const value of [date, '2019-12-03T09:54:33Z', date.getTime()]) {
+      expect(GraphQLISODateTime.serialize(value)).toBe(
+        '2019-12-03T09:54:33.000Z',
+      );
+    }
+  });
+
+  it('should throw for a value it cannot serialize instead of returning null', () => {
+    for (const value of [true, { a: 1 }, [2020]]) {
+      expect(() => GraphQLISODateTime.serialize(value)).toThrow(
+        /DateTime cannot represent non-string value/,
+      );
+    }
+    for (const value of ['not a date', NaN, new Date(NaN)]) {
+      expect(() => GraphQLISODateTime.serialize(value)).toThrow(
+        /DateTime cannot represent an invalid date-time value/,
+      );
+    }
+  });
 });
 
 describe('GraphQLTimestamp', () => {
@@ -132,6 +157,26 @@ describe('GraphQLTimestamp', () => {
         {},
       ),
     ).toThrow(/Timestamp cannot represent/);
+  });
+
+  it('should serialize whatever it parses', () => {
+    const date = new Date('2019-12-03T09:54:33Z');
+    for (const value of [date, '2019-12-03T09:54:33Z', date.getTime()]) {
+      expect(GraphQLTimestamp.serialize(value)).toBe(date.getTime());
+    }
+  });
+
+  it('should throw for a value it cannot serialize instead of returning null', () => {
+    for (const value of [true, { a: 1 }, [0]]) {
+      expect(() => GraphQLTimestamp.serialize(value)).toThrow(
+        /Timestamp cannot represent non-numeric value/,
+      );
+    }
+    for (const value of ['not a date', NaN, new Date(NaN)]) {
+      expect(() => GraphQLTimestamp.serialize(value)).toThrow(
+        /Timestamp cannot represent an invalid date value/,
+      );
+    }
   });
 });
 
@@ -220,6 +265,79 @@ describe('date scalars in non-null positions', () => {
     expect(result.errors).toHaveLength(1);
     expect(performance.now() - start).toBeLessThan(500);
   });
+
+  const createSchemaWithDefault = (
+    scalar: GraphQLScalarType,
+    defaultValue: unknown,
+  ) =>
+    new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          arg: {
+            type: GraphQLString,
+            args: {
+              when: { type: new GraphQLNonNull(scalar), defaultValue },
+            },
+            resolve: (_, args) => describeValue(args.when),
+          },
+          field: {
+            type: GraphQLString,
+            args: {
+              input: {
+                type: new GraphQLInputObjectType({
+                  name: 'Input',
+                  fields: {
+                    when: { type: new GraphQLNonNull(scalar), defaultValue },
+                  },
+                }),
+                defaultValue: { when: defaultValue },
+              },
+            },
+            resolve: (_, args) => describeValue(args.input.when),
+          },
+        },
+      }),
+    });
+
+  // "mapSchema()" (which every "transformSchema" built on "@graphql-tools"
+  // runs) passes each default value through "serialize" and then
+  // "parseValue", and keeps it as it is only when "serialize" throws.
+  it.each([
+    ['DateTime', '2027-01-31T00:00:00Z'],
+    ['DateTime', new Date('2027-01-31T00:00:00Z').getTime()],
+    ['DateTime', new Date('2027-01-31T00:00:00Z')],
+    ['Timestamp', '2027-01-31T00:00:00Z'],
+    ['Timestamp', new Date('2027-01-31T00:00:00Z').getTime()],
+    ['Timestamp', new Date('2027-01-31T00:00:00Z')],
+  ])(
+    'should keep a %s default of %j when the schema is mapped',
+    (name, defaultValue) => {
+      const schema = mapSchema(
+        createSchemaWithDefault(scalars[name], defaultValue),
+      );
+
+      const result = graphqlSync({ schema, source: '{ arg field }' });
+      expect(result.errors).toBeUndefined();
+      expect(result.data).toEqual({
+        arg: '2027-01-31T00:00:00.000Z',
+        field: '2027-01-31T00:00:00.000Z',
+      });
+    },
+  );
+
+  it.each([
+    ['DateTime', 'now', /DateTime cannot represent an invalid date-time value/],
+    ['DateTime', true, /DateTime cannot represent non-string value/],
+    ['Timestamp', 'now', /Timestamp cannot represent an invalid date value/],
+  ])(
+    'should fail to print a schema with an invalid %s default of %j',
+    (name, defaultValue, error) => {
+      expect(() =>
+        printSchema(createSchemaWithDefault(scalars[name], defaultValue)),
+      ).toThrow(error);
+    },
+  );
 
   it('should still deliver valid dates', () => {
     expect(
