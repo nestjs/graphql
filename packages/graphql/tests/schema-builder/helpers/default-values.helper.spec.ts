@@ -18,12 +18,24 @@ import {
 import { completeDefaultValues } from '../../../lib/schema-builder/helpers/complete-default-values.helper.js';
 
 @InputType()
+class ChannelOptions {
+  @Field(() => [String])
+  moderators: string[] = [];
+
+  @Field()
+  since: Date = new Date(0);
+}
+
+@InputType()
 class CreateChannelInput {
   @Field()
   name: string;
 
   @Field(() => [String])
   members: string[] = [];
+
+  @Field(() => ChannelOptions)
+  options: ChannelOptions = new ChannelOptions();
 }
 
 @InputType()
@@ -42,6 +54,11 @@ class DefaultValuesResolver {
     @Args('input') input: CreateChannelInput,
     @Args('tags', { type: () => [String], defaultValue: [] }) tags: string[],
   ): string {
+    return 'ok';
+  }
+
+  @Query(() => String)
+  channelOptions(@Args('input') input: CreateChannelInput): string {
     return 'ok';
   }
 
@@ -75,6 +92,11 @@ describe('Default value helpers', () => {
         tags.push('new');
         return JSON.stringify({ members: input.members, tags });
       },
+      channelOptions: ({ input: { options } }) => {
+        options.moderators.push('creator');
+        options.since.setTime(options.since.getTime() + 1);
+        return JSON.stringify(options);
+      },
       posts: ({ filter }) => JSON.stringify(filter),
     };
     const { data, errors } = await graphql({ schema, source, rootValue });
@@ -83,12 +105,17 @@ describe('Default value helpers', () => {
   };
 
   describe('cloneDefaultValue', () => {
-    it('should copy plain arrays and objects only', () => {
+    it('should copy plain arrays and objects, schema class instances and dates only', () => {
       class Money {
         constructor(public amount: number) {}
       }
       const money = new Money(5);
-      const value = { tags: ['a'], nested: { money }, date: new Date(0) };
+      const options = new ChannelOptions();
+      const value = {
+        tags: ['a'],
+        nested: { money, options },
+        date: new Date(0),
+      };
       const copy = cloneDefaultValue(value);
 
       expect(copy).toEqual(value);
@@ -96,7 +123,11 @@ describe('Default value helpers', () => {
       expect(copy.tags).not.toBe(value.tags);
       expect(copy.nested).not.toBe(value.nested);
       expect(copy.nested.money).toBe(money);
-      expect(copy.date).toBe(value.date);
+      expect(copy.nested.options).not.toBe(options);
+      expect(copy.nested.options).toBeInstanceOf(ChannelOptions);
+      expect(copy.nested.options.moderators).not.toBe(options.moderators);
+      expect(copy.nested.options.since).not.toBe(options.since);
+      expect(copy.date).not.toBe(value.date);
     });
   });
 
@@ -113,6 +144,22 @@ describe('Default value helpers', () => {
       expect(await execute(schema, query)).toEqual({
         createChannel: JSON.stringify({ members: ['creator'], tags: ['new'] }),
       });
+    });
+
+    it('should give every operation its own copy of an input type instance default', async () => {
+      const schema = isolateDefaultValues(
+        await schemaFactory.create([DefaultValuesResolver]),
+      );
+      const query = '{ channelOptions(input: { name: "lobby" }) }';
+      const expected = {
+        channelOptions: JSON.stringify({
+          moderators: ['creator'],
+          since: new Date(1),
+        }),
+      };
+
+      expect(await execute(schema, query)).toEqual(expected);
+      expect(await execute(schema, query)).toEqual(expected);
     });
   });
 

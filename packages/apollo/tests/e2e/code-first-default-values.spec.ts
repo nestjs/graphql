@@ -21,6 +21,18 @@ const appendStaffComment: FieldMiddleware = async (_, next) => {
   return comments;
 };
 
+const addViewer: FieldMiddleware = async (_, next) => {
+  const stats = await next();
+  stats.viewers.push('viewer');
+  return stats;
+};
+
+@ObjectType()
+class TicketStats {
+  @Field(() => [String])
+  viewers: string[] = [];
+}
+
 @ObjectType()
 class Ticket {
   @Field(() => [String], {
@@ -28,6 +40,12 @@ class Ticket {
     middleware: [appendStaffComment],
   })
   comments: string[];
+
+  @Field(() => TicketStats, {
+    defaultValue: new TicketStats(),
+    middleware: [addViewer],
+  })
+  stats: TicketStats;
 }
 
 @InputType()
@@ -37,6 +55,18 @@ class PostFilter {
 
   @Field(() => [String], { defaultValue: [] })
   tags: string[];
+}
+
+@InputType()
+class PostOptions {
+  @Field(() => [String])
+  tags: string[] = [];
+}
+
+@InputType()
+class CreatePostInput {
+  @Field(() => PostOptions)
+  options: PostOptions = new PostOptions();
 }
 
 @Resolver()
@@ -52,6 +82,12 @@ class DefaultValuesResolver {
   ) {
     tags.push('mutated');
     return tags.length;
+  }
+
+  @Query(() => Int)
+  optionTagCount(@Args('input') input: CreatePostInput) {
+    input.options.tags.push('mutated');
+    return input.options.tags.length;
   }
 
   @Query(() => String)
@@ -101,6 +137,26 @@ describe('Code-first default values', () => {
       expectSingleResult(response).toEqual({
         ticket: { comments: ['staff only'] },
       });
+    }
+  });
+
+  it('should not share an object type instance default across requests', async () => {
+    for (let i = 0; i < 2; i++) {
+      const response = await apolloClient.executeOperation({
+        query: '{ ticket { stats { viewers } } }',
+      });
+      expectSingleResult(response).toEqual({
+        ticket: { stats: { viewers: ['viewer'] } },
+      });
+    }
+  });
+
+  it('should not share an input type instance default across requests', async () => {
+    for (let i = 0; i < 2; i++) {
+      const response = await apolloClient.executeOperation({
+        query: '{ optionTagCount(input: {}) }',
+      });
+      expectSingleResult(response).toEqual({ optionTagCount: 1 });
     }
   });
 
