@@ -1,5 +1,6 @@
 import { isUndefined } from '@nestjs/common/utils/shared.utils.js';
 import { ARGS_TYPE_METADATA } from '../graphql.constants.js';
+import { getBoundArgs } from '../schema-builder/helpers/get-bound-args.helper.js';
 import { mergeInheritedFields } from '../schema-builder/helpers/merge-inherited-fields.helper.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
@@ -218,12 +219,15 @@ export function createArgsMapper(
   } = {},
 ): ((args: any) => any) | null {
   const { keepSchemaNames = false } = options;
-  const argsTypes: ArgsTypeMetadata[] = Reflect.getMetadata(
-    ARGS_TYPE_METADATA,
-    target,
-    methodName,
+  // As in the schema, the `@Args()` an override inherits stay bound, and they
+  // reflect the parameter types of the method that declares them
+  const argsTypes = getBoundArgs(target, methodName, (declaredOn) =>
+    (
+      (Reflect.getOwnMetadata(ARGS_TYPE_METADATA, declaredOn, methodName) ??
+        []) as ArgsTypeMetadata[]
+    ).map((argsType) => ({ ...argsType, declaredOn })),
   );
-  if (!argsTypes?.length) {
+  if (!argsTypes.length) {
     return null;
   }
   let entries: ArgsMapperEntry[] | undefined;
@@ -234,7 +238,7 @@ export function createArgsMapper(
       entries = argsTypes
         .map((argsType) => ({
           property: argsType.property,
-          classRef: resolveArgClass(argsType, target, methodName),
+          classRef: resolveArgClass(argsType, argsType.declaredOn, methodName),
         }))
         .filter(
           ({ classRef }) => classRef && hasRenamedProps(classRef),

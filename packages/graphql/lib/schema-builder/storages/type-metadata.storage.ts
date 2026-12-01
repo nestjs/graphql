@@ -31,6 +31,7 @@ import {
 } from '../metadata/index.js';
 import { InterfaceMetadata } from '../metadata/interface.metadata.js';
 import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
+import { getBoundArgs } from '../helpers/get-bound-args.helper.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
 import { ResolverImplementationMap } from './resolver-implementation.map.js';
 
@@ -503,9 +504,12 @@ export class TypeMetadataStorageHost {
       item.classMetadata = this.metadataByTargetCollection.get(
         item.target,
       ).resolver;
-      item.methodArgs = this.metadataByTargetCollection
-        .get(item.target)
-        .params.getByName(item.methodName);
+      // With the "@Args()" an override inherits, as they stay bound at run time
+      item.methodArgs = getBoundArgs(item.target, item.methodName, (classRef) =>
+        this.metadataByTargetCollection
+          .get(classRef)
+          .params.getByName(item.methodName),
+      );
       item.directives = this.metadataByTargetCollection
         .get(item.target)
         .fieldDirectives.getByName(item.methodName);
