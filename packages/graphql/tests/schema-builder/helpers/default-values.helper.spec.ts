@@ -1,5 +1,14 @@
 import { Test } from '@nestjs/testing';
-import { graphql, GraphQLSchema } from 'graphql';
+import {
+  buildSchema,
+  ConstValueNode,
+  graphql,
+  GraphQLArgument,
+  GraphQLInputField,
+  GraphQLSchema,
+  parseConstValue,
+  valueFromAST,
+} from 'graphql';
 import {
   Args,
   Field,
@@ -222,6 +231,66 @@ describe('Default value helpers', () => {
 
       expect(await execute(schema, query)).toEqual(expected);
       expect(await execute(schema, query)).toEqual(expected);
+    });
+
+    describe('with the graphql 17 default memo', () => {
+      type Graphql17Element = (GraphQLArgument | GraphQLInputField) & {
+        default?: { literal: ConstValueNode };
+        _memoizedCoercedDefaultValue?: unknown;
+      };
+
+      // The tests run on graphql 16. These are the steps that graphql 17 takes
+      // to read the default of an argument or input field (`coerceDefaultValue()`
+      // in `src/utilities/coerceInputValue.ts`): it keeps the first value in
+      // `_memoizedCoercedDefaultValue` and returns that one to every later operation.
+      const readDefaultLikeGraphql17 = (element: Graphql17Element) => {
+        if (element._memoizedCoercedDefaultValue !== undefined) {
+          return element._memoizedCoercedDefaultValue;
+        }
+        const value = element.default
+          ? valueFromAST(element.default.literal, element.type)
+          : element.defaultValue;
+        element._memoizedCoercedDefaultValue = value;
+        return value;
+      };
+
+      // What a resolver does when it changes the default it gets in place
+      const pushIntoDefault = (element: Graphql17Element, item: string) => {
+        const value = readDefaultLikeGraphql17(element);
+        if (Array.isArray(value)) {
+          value.push(item);
+        }
+      };
+
+      it('should give every operation its own copy of a default value', async () => {
+        const schema = isolateDefaultValues(
+          await schemaFactory.create([DefaultValuesResolver]),
+        );
+        const tags = schema
+          .getQueryType()!
+          .getFields()
+          .createChannel.args.find((arg) => arg.name === 'tags')!;
+
+        pushIntoDefault(tags, 'new');
+
+        expect(readDefaultLikeGraphql17(tags)).toEqual([]);
+      });
+
+      it('should give every operation its own copy of an sdl default', () => {
+        // graphql 17 keeps an sdl default as a literal in `default`, not in `defaultValue`
+        const schema = buildSchema(
+          'type Query { list(xs: [String] = ["a"]): [String] }',
+        );
+        const xs: Graphql17Element = schema.getQueryType()!.getFields().list
+          .args[0];
+        xs.defaultValue = undefined;
+        xs.default = { literal: parseConstValue('["a"]') };
+        isolateDefaultValues(schema);
+
+        pushIntoDefault(xs, 'z');
+
+        expect(readDefaultLikeGraphql17(xs)).toEqual(['a']);
+      });
     });
   });
 
