@@ -288,6 +288,10 @@ class ObjectTypeModel {
   });
 
   describe('should add description from JSDoc to class decorators argument', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
     it('when there are no arguments on decorator', () => {
       const source = `
 /** Test Description */
@@ -378,6 +382,216 @@ class Test2 {}
         ], Test2);
         "
       `);
+    });
+
+    it('when single string literal name is passed to class decorators', () => {
+      const source = `
+/** User description */
+@ObjectType('CustomUser')
+class UserModel {}
+
+/** Input description */
+@InputType('CustomInput')
+class UserInput {}
+
+/** Interface description */
+@InterfaceType('CustomInterface')
+class UserInterface {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType('CustomUser', { description: "User description" })`,
+      );
+      expect(actual).toContain(
+        `InputType('CustomInput', { description: "Input description" })`,
+      );
+      expect(actual).toContain(
+        `InterfaceType('CustomInterface', { description: "Interface description" })`,
+      );
+    });
+
+    it('when single template literal, parenthesized string, or as-const expression is passed', () => {
+      const source = `
+const prefix = 'App';
+
+/** No-sub template */
+@ObjectType(\`CustomName\`)
+class NoSubModel {}
+
+/** Interpolated template */
+@ObjectType(\`\${prefix}Name\`)
+class TemplateModel {}
+
+/** Parenthesized string */
+@ObjectType(('CustomParen'))
+class ParenModel {}
+
+/** Const assertion string */
+@ObjectType('CustomConst' as const)
+class ConstAssertionModel {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType(\`CustomName\`, { description: "No-sub template" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(\`\${prefix}Name\`, { description: "Interpolated template" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(('CustomParen'), { description: "Parenthesized string" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType('CustomConst', { description: "Const assertion string" })`,
+      );
+    });
+
+    it('when single TypeChecker-resolved string-like argument is passed', () => {
+      const source = `
+const NAME = 'CustomName';
+const getName = (): string => 'DynamicName';
+enum TypeNames {
+  User = 'CustomUser',
+  Admin = 'CustomAdmin',
+}
+declare const unionName: 'A' | 'B';
+declare const enumName: TypeNames;
+
+/** Const name */
+@ObjectType(NAME)
+export class ConstNameModel {}
+
+/** Fn name */
+@ObjectType(getName())
+export class FnNameModel {}
+
+/** Enum member name */
+@ObjectType(TypeNames.User)
+export class EnumMemberModel {}
+
+/** Union string literal name */
+@ObjectType(unionName)
+export class UnionStringModel {}
+
+/** Enum union name */
+@ObjectType(enumName)
+export class EnumTypeModel {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType(NAME, { description: "Const name" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(getName(), { description: "Fn name" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(TypeNames.User, { description: "Enum member name" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(unionName, { description: "Union string literal name" })`,
+      );
+      expect(actual).toContain(
+        `ObjectType(enumName, { description: "Enum union name" })`,
+      );
+    });
+
+    it('when single options variable or any-typed identifier is passed', () => {
+      const debug = vi
+        .spyOn(pluginDebugLogger, 'debug')
+        .mockImplementation(() => undefined);
+
+      const source = `
+const opts = { isAbstract: true };
+declare const anyArg: any;
+
+/** Options var */
+@ObjectType(opts)
+export class OptsVarModel {}
+
+/** Any arg */
+@ObjectType(anyArg)
+export class AnyArgModel {}
+`;
+      const actual = transpile(source, {
+        introspectComments: true,
+        debug: true,
+      });
+
+      expect(actual).toContain(
+        `ObjectType({ ...{ description: "Options var" }, ...opts })`,
+      );
+      expect(actual).toContain(
+        `ObjectType({ ...{ description: "Any arg" }, ...anyArg })`,
+      );
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(debug).toHaveBeenCalledWith(
+        'The single argument of a "@ObjectType()" decorator has the type "any", so it is treated as the decorator options rather than as the type name.',
+      );
+
+      debug.mockClear();
+      transpile(source, { introspectComments: true });
+      expect(debug).not.toHaveBeenCalled();
+    });
+
+    it('leaves mixed unions and spread arguments untouched', () => {
+      const source = `
+declare const maybeName: string | undefined;
+declare const mixedArg: string | { isAbstract?: boolean };
+declare const spreadArgs: [string];
+
+/** Maybe name */
+@ObjectType(maybeName)
+export class MaybeNameModel {}
+
+/** Mixed arg */
+@ObjectType(mixedArg)
+export class MixedArgModel {}
+
+/** Spread args */
+@ObjectType(...spreadArgs)
+export class SpreadArgsModel {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(`ObjectType(maybeName)`);
+      expect(actual).not.toContain(`...maybeName`);
+      expect(actual).toContain(`ObjectType(mixedArg)`);
+      expect(actual).not.toContain(`...mixedArg`);
+      expect(actual).toContain(`ObjectType(...spreadArgs)`);
+      expect(actual).not.toContain(`"Spread args"`);
+    });
+
+    it('preserves explicit description over JSDoc on two-argument decorators', () => {
+      const source = `
+/** JSDoc description */
+@ObjectType('CustomName', { description: 'Explicit' })
+class ExplicitDescModel {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType('CustomName', { description: 'Explicit' })`,
+      );
+      expect(actual).not.toContain(`description: "JSDoc description"`);
+    });
+
+    it('does not add description to ArgsType while still generating metadata factory', () => {
+      const source = `
+/** Args description */
+@ArgsType()
+class FilterArgs {
+  query: string;
+}
+
+/** Named args description */
+@ArgsType('CustomArgs')
+class NamedArgs {
+  query: string;
+}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(`ArgsType()\n`);
+      expect(actual).not.toContain(`"Args description"`);
+      expect(actual).toContain(`ArgsType('CustomArgs')`);
+      expect(actual).not.toContain(`"Named args description"`);
+      expect(actual).toContain(`query: { type: () => String }`);
     });
   });
 
