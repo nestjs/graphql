@@ -25,14 +25,9 @@ interface PartialTypeOptions {
 }
 
 function isPartialTypeOptions(
-  optionsOrDecorator: PartialTypeOptions | ClassDecoratorFactory,
+  optionsOrDecorator?: PartialTypeOptions | ClassDecoratorFactory,
 ): optionsOrDecorator is PartialTypeOptions {
-  return (
-    optionsOrDecorator &&
-    ('decorator' in optionsOrDecorator ||
-      'omitDefaultValues' in optionsOrDecorator ||
-      'skipNullProperties' in optionsOrDecorator)
-  );
+  return typeof optionsOrDecorator === 'object' && optionsOrDecorator !== null;
 }
 
 export function PartialType<T>(
@@ -44,7 +39,7 @@ export function PartialType<T>(
   let skipNullProperties = true;
   if (isPartialTypeOptions(optionsOrDecorator)) {
     decorator = optionsOrDecorator.decorator;
-    omitDefaultValues = optionsOrDecorator.omitDefaultValues;
+    omitDefaultValues = optionsOrDecorator.omitDefaultValues ?? false;
     skipNullProperties = optionsOrDecorator.skipNullProperties ?? true;
   } else {
     decorator = optionsOrDecorator;
