@@ -379,6 +379,27 @@ class Test2 {}
         "
       `);
     });
+
+    it('when the name is the only argument', () => {
+      const source = `
+const NAME = 'ConstName';
+
+/** test1 description */
+@ObjectType('name')
+export class Test1 {}
+
+/** test2 description */
+@InputType(NAME)
+export class Test2 {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType('name', { description: "test1 description" })`,
+      );
+      expect(actual).toContain(
+        `InputType(NAME, { description: "test2 description" })`,
+      );
+    });
   });
 
   it('should amend Field decorator with introspection data', () => {

@@ -129,6 +129,7 @@ export class ModelClassVisitor {
             members,
             metadata,
             pluginOptions,
+            typeChecker,
           );
         } else {
           const filePath = this.normalizeImportPath(
@@ -175,6 +176,7 @@ export class ModelClassVisitor {
   private addDescriptionToClassDecorators(
     f: ts.NodeFactory,
     node: ts.ClassDeclaration,
+    typeChecker: ts.TypeChecker,
   ) {
     const description = getJSDocDescription(node);
     const decorators = getDecorators(node);
@@ -197,6 +199,15 @@ export class ModelClassVisitor {
 
       if (decoratorExpression.arguments.length === 0) {
         newArgumentsArray = [objectLiteralExpression];
+      } else if (
+        decoratorExpression.arguments.length === 1 &&
+        this.isTypeNameArgument(decoratorExpression.arguments[0], typeChecker)
+      ) {
+        // The name is the only argument: @ObjectType('name');
+        newArgumentsArray = [
+          ...decoratorExpression.arguments,
+          objectLiteralExpression,
+        ];
       } else {
         // Options always a last parameter:
         // @ObjectType('name', {description: ''});
@@ -224,6 +235,18 @@ export class ModelClassVisitor {
         ),
       );
     });
+  }
+
+  /**
+   * Whether the only argument of a class decorator is the type name (a
+   * string) rather than the options object.
+   */
+  private isTypeNameArgument(
+    argument: ts.Expression,
+    typeChecker: ts.TypeChecker,
+  ): boolean {
+    const type = typeChecker.getTypeAtLocation(argument);
+    return (type.flags & ts.TypeFlags.StringLike) !== 0;
   }
 
   private amendFieldsDecorators(
@@ -394,6 +417,7 @@ export class ModelClassVisitor {
     members: ts.ClassElement[],
     propsMetadata: ts.ObjectLiteralExpression,
     pluginOptions: PluginOptions,
+    typeChecker: ts.TypeChecker,
   ) {
     const method = f.createMethodDeclaration(
       [f.createModifier(ts.SyntaxKind.StaticKeyword)],
@@ -407,7 +431,7 @@ export class ModelClassVisitor {
     );
 
     const decorators = pluginOptions.introspectComments
-      ? this.addDescriptionToClassDecorators(f, node)
+      ? this.addDescriptionToClassDecorators(f, node, typeChecker)
       : getDecorators(node);
 
     return f.updateClassDeclaration(
