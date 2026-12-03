@@ -44,28 +44,6 @@ const CLASS_DECORATORS = [
   ArgsType.name,
 ];
 
-// ArgsTypeOptions does not accept a "description" property.
-const CLASS_DECORATORS_WITH_DESCRIPTION = [
-  ObjectType.name,
-  InterfaceType.name,
-  InputType.name,
-];
-
-function isStringLikeType(type: ts.Type): boolean {
-  if ((type.flags & ts.TypeFlags.StringLike) !== 0) {
-    return true;
-  }
-  if (type.isUnion()) {
-    return (
-      type.types.length > 0 &&
-      type.types.every(
-        (member) => (member.flags & ts.TypeFlags.StringLike) !== 0,
-      )
-    );
-  }
-  return false;
-}
-
 type ClassMetadata = Record<string, ts.ObjectLiteralExpression>;
 
 export class ModelClassVisitor {
@@ -195,57 +173,10 @@ export class ModelClassVisitor {
     return ts.visitNode(sourceFile, visitNode);
   }
 
-  private classifySingleClassDecoratorArg(
-    argument: ts.Expression,
-    decoratorName: string,
-    typeChecker: ts.TypeChecker | undefined,
-    pluginOptions: PluginOptions,
-  ): 'string-name' | 'options' | 'skip' {
-    const expression = this.skipOuterExpressions(argument);
-    if (
-      ts.isStringLiteralLike(expression) ||
-      ts.isTemplateExpression(expression)
-    ) {
-      return 'string-name';
-    }
-    if (ts.isObjectLiteralExpression(expression) || !typeChecker) {
-      return 'options';
-    }
-    try {
-      const type = typeChecker.getTypeAtLocation(argument);
-      if (!type) {
-        return 'options';
-      }
-      if (hasFlag(type, ts.TypeFlags.Any)) {
-        if (pluginOptions.debug) {
-          pluginDebugLogger.debug(
-            `The single argument of a "@${decoratorName}()" decorator has the type "any", so it is treated as the decorator options rather than as the type name.`,
-          );
-        }
-        return 'options';
-      }
-      if (isStringLikeType(type)) {
-        return 'string-name';
-      }
-      if (
-        type.isUnion() &&
-        type.types.some(
-          (member) => (member.flags & ts.TypeFlags.StringLike) !== 0,
-        )
-      ) {
-        return 'skip';
-      }
-      return 'options';
-    } catch {
-      return 'skip';
-    }
-  }
-
   private addDescriptionToClassDecorators(
     f: ts.NodeFactory,
     node: ts.ClassDeclaration,
-    typeChecker: ts.TypeChecker | undefined,
-    pluginOptions: PluginOptions,
+    typeChecker: ts.TypeChecker,
   ) {
     const description = getJSDocDescription(node);
     const decorators = getDecorators(node);
@@ -255,20 +186,11 @@ export class ModelClassVisitor {
 
     // get one of allowed decorators from list
     return decorators.map((decorator) => {
-      const decoratorName = getDecoratorName(decorator);
-      if (!CLASS_DECORATORS_WITH_DESCRIPTION.includes(decoratorName)) {
+      if (!CLASS_DECORATORS.includes(getDecoratorName(decorator))) {
         return decorator;
       }
 
-      if (!ts.isCallExpression(decorator.expression)) {
-        return decorator;
-      }
-
-      const decoratorExpression = decorator.expression;
-      if (decoratorExpression.arguments.some(ts.isSpreadElement)) {
-        return decorator;
-      }
-
+      const decoratorExpression = decorator.expression as ts.CallExpression;
       const objectLiteralExpression = serializePrimitiveObjectToAst(f, {
         description,
       });
@@ -277,21 +199,15 @@ export class ModelClassVisitor {
 
       if (decoratorExpression.arguments.length === 0) {
         newArgumentsArray = [objectLiteralExpression];
-      } else if (decoratorExpression.arguments.length === 1) {
-        const argument = decoratorExpression.arguments[0];
-        const classification = this.classifySingleClassDecoratorArg(
-          argument,
-          decoratorName,
-          typeChecker,
-          pluginOptions,
-        );
-        if (classification === 'skip') {
-          return decorator;
-        }
-        newArgumentsArray =
-          classification === 'string-name'
-            ? [argument, objectLiteralExpression]
-            : [safelyMergeObjects(f, objectLiteralExpression, argument)];
+      } else if (
+        decoratorExpression.arguments.length === 1 &&
+        this.isTypeNameArgument(decoratorExpression.arguments[0], typeChecker)
+      ) {
+        // The name is the only argument: @ObjectType('name');
+        newArgumentsArray = [
+          ...decoratorExpression.arguments,
+          objectLiteralExpression,
+        ];
       } else {
         // Options always a last parameter:
         // @ObjectType('name', {description: ''});
@@ -319,6 +235,18 @@ export class ModelClassVisitor {
         ),
       );
     });
+  }
+
+  /**
+   * Whether the only argument of a class decorator is the type name (a
+   * string) rather than the options object.
+   */
+  private isTypeNameArgument(
+    argument: ts.Expression,
+    typeChecker: ts.TypeChecker,
+  ): boolean {
+    const type = typeChecker.getTypeAtLocation(argument);
+    return (type.flags & ts.TypeFlags.StringLike) !== 0;
   }
 
   private amendFieldsDecorators(
@@ -489,7 +417,7 @@ export class ModelClassVisitor {
     members: ts.ClassElement[],
     propsMetadata: ts.ObjectLiteralExpression,
     pluginOptions: PluginOptions,
-    typeChecker: ts.TypeChecker | undefined,
+    typeChecker: ts.TypeChecker,
   ) {
     const method = f.createMethodDeclaration(
       [f.createModifier(ts.SyntaxKind.StaticKeyword)],
@@ -503,12 +431,7 @@ export class ModelClassVisitor {
     );
 
     const decorators = pluginOptions.introspectComments
-      ? this.addDescriptionToClassDecorators(
-          f,
-          node,
-          typeChecker,
-          pluginOptions,
-        )
+      ? this.addDescriptionToClassDecorators(f, node, typeChecker)
       : getDecorators(node);
 
     return f.updateClassDeclaration(
