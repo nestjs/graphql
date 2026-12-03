@@ -13,16 +13,18 @@ import { ApolloDriverConfig } from '../../lib/interfaces/index.js';
  */
 describe('GraphiQL landing page resolution', () => {
   let driver: ApolloDriver;
+  let applicationConfig: ApplicationConfig;
   let initialNodeEnv: string | undefined;
 
   beforeEach(async () => {
     initialNodeEnv = process.env.NODE_ENV;
+    applicationConfig = new ApplicationConfig();
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         ApolloDriver,
         ResolverDecoratorHost,
-        { provide: ApplicationConfig, useValue: new ApplicationConfig() },
+        { provide: ApplicationConfig, useValue: applicationConfig },
         { provide: HttpAdapterHost, useValue: {} },
         { provide: GraphQLFactory, useValue: {} },
       ],
@@ -48,6 +50,21 @@ describe('GraphiQL landing page resolution', () => {
       options as ApolloDriverConfig,
     );
     return merged.plugins ?? [];
+  }
+
+  async function renderGraphiQLHtml(
+    options: Partial<ApolloDriverConfig>,
+    nodeEnv = 'development',
+  ) {
+    const plugins = await resolvePlugins(options, nodeEnv);
+    const plugin = plugins.find(
+      (p): p is GraphiQLPlaygroundPlugin =>
+        p instanceof GraphiQLPlaygroundPlugin,
+    );
+    expect(plugin).toBeDefined();
+    const { renderLandingPage } = await plugin!.serverWillStart();
+    const { html } = await renderLandingPage();
+    return html;
   }
 
   const enabled: [string, Partial<ApolloDriverConfig>, string][] = [
@@ -115,6 +132,83 @@ describe('GraphiQL landing page resolution', () => {
     const graphiql = {};
     await resolvePlugins({ graphiql, path: '/graphql' }, 'development');
 
+    expect(graphiql).toEqual({});
+  });
+
+  it('sets GraphiQL url and subscriptionUrl with global prefix on default path', async () => {
+    applicationConfig.setGlobalPrefix('api/v1');
+    const html = await renderGraphiQLHtml({ useGlobalPrefix: true });
+
+    expect(html).toContain("url: '/api/v1/graphql'");
+    expect(html).toContain("subscriptionUrl: '/api/v1/graphql'");
+  });
+
+  it('sets GraphiQL url with normalized path and global prefix', async () => {
+    applicationConfig.setGlobalPrefix('api/v1/');
+    const html = await renderGraphiQLHtml({
+      useGlobalPrefix: true,
+      path: 'custom/',
+    });
+
+    expect(html).toContain("url: '/api/v1/custom'");
+  });
+
+  it('normalizes GraphiQL url when path has no leading slash and no global prefix', async () => {
+    const html = await renderGraphiQLHtml({ path: 'custom/' });
+
+    expect(html).toContain("url: '/custom'");
+  });
+
+  it('does not apply global prefix to GraphiQL url when useGlobalPrefix is false or omitted', async () => {
+    applicationConfig.setGlobalPrefix('api/v1');
+
+    const htmlOmitted = await renderGraphiQLHtml({});
+    expect(htmlOmitted).toContain("url: '/graphql'");
+
+    const htmlFalse = await renderGraphiQLHtml({ useGlobalPrefix: false });
+    expect(htmlFalse).toContain("url: '/graphql'");
+  });
+
+  it('preserves explicit graphiql.url when useGlobalPrefix is true', async () => {
+    applicationConfig.setGlobalPrefix('api/v1');
+    const html = await renderGraphiQLHtml({
+      useGlobalPrefix: true,
+      graphiql: { url: 'https://proxy.example.com/graphql' },
+    });
+
+    expect(html).toContain("url: 'https://proxy.example.com/graphql'");
+  });
+
+  it('sets GraphiQL url with global prefix when deprecated playground alias is true in production', async () => {
+    applicationConfig.setGlobalPrefix('api/v1');
+    const html = await renderGraphiQLHtml(
+      { useGlobalPrefix: true, playground: true },
+      'production',
+    );
+
+    expect(html).toContain("url: '/api/v1/graphql'");
+  });
+
+  it('keeps user plugins ahead of GraphiQL plugin without mutating user arrays or graphiql object', async () => {
+    applicationConfig.setGlobalPrefix('api/v1');
+    const customPlugin = {};
+    const userPlugins = [customPlugin];
+    const graphiql = {};
+
+    const plugins = await resolvePlugins(
+      {
+        plugins: userPlugins,
+        graphiql,
+        useGlobalPrefix: true,
+      },
+      'development',
+    );
+
+    expect(plugins[0]).toBe(customPlugin);
+    expect(plugins.some((p) => p instanceof GraphiQLPlaygroundPlugin)).toBe(
+      true,
+    );
+    expect(userPlugins).toEqual([customPlugin]);
     expect(graphiql).toEqual({});
   });
 });

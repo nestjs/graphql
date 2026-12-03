@@ -30,7 +30,6 @@ import {
   ValidationRule,
 } from 'graphql';
 import { STATUS_CODES } from 'http';
-import omit from 'lodash.omit';
 import { GraphiQLPlaygroundPlugin } from '../graphiql/graphiql-playground.plugin.js';
 import { GraphiQLOptions } from '../graphiql/interfaces/graphiql-options.interface.js';
 import { ApolloDriverConfig } from '../interfaces/index.js';
@@ -127,11 +126,13 @@ export abstract class ApolloBaseDriver<
   }
 
   public async mergeDefaultOptions(options: T): Promise<T> {
-    let defaults: ApolloDriverConfig = {
+    const defaults: ApolloDriverConfig = {
       path: '/graphql',
       fieldResolverEnhancers: [],
       stopOnTerminationSignals: false,
     };
+
+    options = await super.mergeDefaultOptions(options, defaults);
 
     // `graphiql` wins over the deprecated `playground` alias; when neither is
     // set, GraphiQL is enabled outside of production.
@@ -140,30 +141,20 @@ export abstract class ApolloBaseDriver<
       options.playground ??
       process.env.NODE_ENV !== 'production';
 
+    let landingPagePlugin: ApolloServerPlugin;
     if (useGraphiQL) {
       const graphiQlPlaygroundOpts: GraphiQLOptions =
         typeof useGraphiQL === 'object' ? { ...useGraphiQL } : {};
       graphiQlPlaygroundOpts.url ??= options.path;
-
-      defaults = {
-        ...defaults,
-        plugins: [new GraphiQLPlaygroundPlugin(graphiQlPlaygroundOpts)],
-      };
+      landingPagePlugin = new GraphiQLPlaygroundPlugin(graphiQlPlaygroundOpts);
     } else {
-      defaults = {
-        ...defaults,
-        plugins: [ApolloServerPluginLandingPageDisabled()],
-      };
+      landingPagePlugin = ApolloServerPluginLandingPageDisabled();
     }
 
-    options = await super.mergeDefaultOptions(
-      options,
-      omit(defaults, 'plugins'),
-    );
-
-    (options as ApolloDriverConfig).plugins = (options.plugins || []).concat(
-      defaults.plugins || [],
-    );
+    (options as ApolloDriverConfig).plugins = [
+      ...(options.plugins || []),
+      landingPagePlugin,
+    ];
 
     this.normalizeSubscriptionsPath(options);
     this.wrapContextResolver(options);
