@@ -104,6 +104,45 @@ describe('createBatchFieldResolver', () => {
     expect(batchFn).toHaveBeenCalledWith([parents[0]], args, context, info);
   });
 
+  it('should hand each batch the info of its own first parent', async () => {
+    const batchFn = vi.fn((batchedParents: unknown[]) =>
+      batchedParents.map(() => 'value'),
+    );
+    const resolver = createBatchFieldResolver(batchFn, { name: 'test' });
+    const args = { first: 2 };
+    const context = {};
+    const topLevelInfo = { path: { key: 'small' } };
+    const nestedInfo = { path: { key: 'characters' } };
+
+    // Same context and arguments, so both batches go through the same loader.
+    await resolver(parents[0], args, context, topLevelInfo);
+    await resolver(parents[1], args, context, nestedInfo);
+
+    expect(batchFn).toHaveBeenCalledTimes(2);
+    expect(batchFn.mock.calls[0][3]).toBe(topLevelInfo);
+    expect(batchFn.mock.calls[1][3]).toBe(nestedInfo);
+  });
+
+  it('should still memoize by the "cacheKeyFn" of the parent', async () => {
+    const batchFn = vi.fn((batchedParents: { id: number }[]) =>
+      batchedParents.map((parent) => `value-${parent.id}`),
+    );
+    const resolver = createBatchFieldResolver(batchFn, {
+      name: 'test',
+      dataLoader: { cacheKeyFn: (parent: { id: number }) => parent.id },
+    });
+    const context = {};
+
+    const values = await Promise.all([
+      resolver({ id: 1 }, {}, context, {}),
+      resolver({ id: 1 }, {}, context, {}),
+      resolver({ id: 2 }, {}, context, {}),
+    ]);
+
+    expect(values).toEqual(['value-1', 'value-1', 'value-2']);
+    expect(batchFn.mock.calls[0][0]).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+
   it('should keep the loaders of separate requests apart', async () => {
     const batchFn = vi.fn((batchedParents: unknown[]) =>
       batchedParents.map(() => 'value'),

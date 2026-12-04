@@ -10,6 +10,11 @@ interface BatchLoader {
   load(key: any): Promise<any>;
 }
 
+interface BatchKey {
+  parent: any;
+  info: any;
+}
+
 type BatchLoaderConstructor = new (
   batchFn: (keys: readonly any[]) => Promise<ArrayLike<any>>,
   options?: BatchLoaderOptions,
@@ -122,28 +127,35 @@ export function createBatchFieldResolver(
   const loadersByContext = new WeakMap<object, Map<string, BatchLoader>>();
   let hasWarnedAboutContext = false;
 
+  const userCacheKeyFn = dataLoaderOptions?.cacheKeyFn;
+  const loaderOptions: BatchLoaderOptions = {
+    ...dataLoaderOptions,
+    // Keys carry the info of their own call; caching still goes by the parent.
+    cacheKeyFn: (key: BatchKey) =>
+      userCacheKeyFn ? userCacheKeyFn(key.parent) : key.parent,
+  };
+
   const createLoader = (
     DataLoaderRef: BatchLoaderConstructor,
     args: any,
     context: any,
-    info: any,
   ): BatchLoader =>
-    new DataLoaderRef(
-      async (parents: readonly any[]) =>
-        mapBatchResultToParents(
-          await batchFn(parents, args, context, info),
-          parents,
-          keyBy,
-          name,
-        ),
-      dataLoaderOptions,
-    );
+    new DataLoaderRef(async (keys: readonly BatchKey[]) => {
+      const parents = keys.map((key) => key.parent);
+      // Each batch gets the info of its own first parent, not that of the call
+      // that happened to create the loader (another alias or depth).
+      return mapBatchResultToParents(
+        await batchFn(parents, args, context, keys[0].info),
+        parents,
+        keyBy,
+        name,
+      );
+    }, loaderOptions);
 
   const resolveLoader = (
     DataLoaderRef: BatchLoaderConstructor,
     args: any,
     context: any,
-    info: any,
   ): BatchLoader => {
     if (!context || typeof context !== 'object') {
       if (!hasWarnedAboutContext) {
@@ -152,14 +164,14 @@ export function createBatchFieldResolver(
           `"${name}" cannot batch its calls because the GraphQL execution context is not an object. Every parent will be resolved in a batch of its own.`,
         );
       }
-      return createLoader(DataLoaderRef, args, context, info);
+      return createLoader(DataLoaderRef, args, context);
     }
     const argsKey = createArgsKey(args);
     if (argsKey === null) {
       // The arguments cannot be serialized, so there is no way to tell whether
       // two parents were requested with the same ones. Play it safe and give
       // this call a loader of its own.
-      return createLoader(DataLoaderRef, args, context, info);
+      return createLoader(DataLoaderRef, args, context);
     }
     let loadersByArgs = loadersByContext.get(context);
     if (!loadersByArgs) {
@@ -168,7 +180,7 @@ export function createBatchFieldResolver(
     }
     let loader = loadersByArgs.get(argsKey);
     if (!loader) {
-      loader = createLoader(DataLoaderRef, args, context, info);
+      loader = createLoader(DataLoaderRef, args, context);
       loadersByArgs.set(argsKey, loader);
     }
     return loader;
@@ -181,10 +193,10 @@ export function createBatchFieldResolver(
     info: any,
   ) {
     if (dataLoaderRef) {
-      return resolveLoader(dataLoaderRef, args, context, info).load(parent);
+      return resolveLoader(dataLoaderRef, args, context).load({ parent, info });
     }
     return loadDataLoaderPackage().then((DataLoaderRef) =>
-      resolveLoader(DataLoaderRef, args, context, info).load(parent),
+      resolveLoader(DataLoaderRef, args, context).load({ parent, info }),
     );
   };
 }

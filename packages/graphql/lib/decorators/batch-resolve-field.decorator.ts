@@ -61,6 +61,10 @@ export interface BatchFieldMetadata {
  * `keyBy(parent)`), or an array holding one entry per parent, in the very same
  * order. Parents missing from the `Map` resolve to `null`.
  *
+ * Parents requested with the same arguments share a batch (and its cache)
+ * whatever their alias, selection set or path, so `@Info()` holds the info of
+ * the **first parent of the batch**.
+ *
  * Requires the optional `dataloader` peer dependency to be installed.
  *
  * @example
