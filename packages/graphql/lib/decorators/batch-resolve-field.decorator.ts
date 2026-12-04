@@ -62,6 +62,11 @@ export interface BatchFieldMetadata {
  * `keyBy(parent)`), or an array holding one entry per parent, in the very same
  * order. Parents missing from the `Map` resolve to `null`.
  *
+ * Guards, interceptors and exception filters (when enabled for field
+ * resolvers through `fieldResolverEnhancers`) run once per batch, and see every
+ * parent of it through `@Parent()`. Field middleware still runs once per
+ * parent.
+ *
  * Parents requested with the same arguments share a batch (and its cache)
  * whatever their alias, selection set or path, so `@Info()` holds the info of
  * the **first parent of the batch**.

@@ -7,6 +7,7 @@ export interface BatchCall {
   method: string;
   size: number;
   args?: Record<string, any>;
+  instance?: number;
 }
 
 const authors: Author[] = [
@@ -45,6 +46,10 @@ export class BlogService {
 
   findAuthorsByIds(ids: string[]): Author[] {
     return authors.filter((author) => ids.includes(author.id));
+  }
+
+  countPostsByAuthorIds(ids: string[]): number[] {
+    return ids.map((id) => posts.filter((post) => post.authorId === id).length);
   }
 
   findCommentsByPostIds(ids: string[]): Comment[] {

@@ -138,4 +138,26 @@ describe('Code-first - @BatchResolveField', () => {
       blogService.batchCalls.filter((call) => call.method === 'authorLoader'),
     ).toEqual([{ method: 'authorLoader', size: 2 }]);
   });
+
+  it('should batch the fields of a request-scoped resolver on the instance of each request', async () => {
+    const query = `{ posts { author { postCount } } }`;
+
+    const first = await executeQuery(query);
+    await executeQuery(query);
+
+    expect(first.data.posts).toEqual([
+      { author: { postCount: 2 } },
+      { author: { postCount: 2 } },
+      { author: { postCount: 2 } },
+      { author: { postCount: 2 } },
+    ]);
+    const calls = blogService.batchCalls.filter(
+      (call) => call.method === 'postCount',
+    );
+    expect(calls).toEqual([
+      expect.objectContaining({ size: 2 }),
+      expect.objectContaining({ size: 2 }),
+    ]);
+    expect(calls[0].instance).not.toEqual(calls[1].instance);
+  });
 });
