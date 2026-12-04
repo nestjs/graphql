@@ -1,6 +1,7 @@
 import { buildSchema, execute, parse, subscribe } from 'graphql';
 import {
   createBatchFieldResolver,
+  getSharedLoader,
   loadDataLoaderPackage,
   mapBatchResultToParents,
 } from '../../lib/utils/batch-field-resolver.util.js';
@@ -432,5 +433,47 @@ describe('createBatchFieldResolver within graphql-js', () => {
     await resolver({ id: 1 }, {}, context, eventInfo());
 
     expect(batchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('getSharedLoader', () => {
+  const createUserLoader = () => ({
+    batch: vi.fn((ids: number[]) => ids.map((id) => `user-${id}`)),
+  });
+
+  beforeAll(async () => {
+    await loadDataLoaderPackage();
+  });
+
+  it('should share one batch and one cache between the fields of an execution', async () => {
+    const userLoader = createUserLoader();
+    const context = {};
+    const info = { variableValues: {} };
+
+    const postAuthors = getSharedLoader(userLoader, context, info) as any;
+    const commentAuthors = getSharedLoader(userLoader, context, info) as any;
+    const [first, second] = await Promise.all([
+      postAuthors.load(1),
+      commentAuthors.load(2),
+    ]);
+    const cached = await commentAuthors.load(1);
+
+    expect([first, second, cached]).toEqual(['user-1', 'user-2', 'user-1']);
+    expect(postAuthors).toBe(commentAuthors);
+    expect(userLoader.batch).toHaveBeenCalledTimes(1);
+    expect(userLoader.batch).toHaveBeenCalledWith([1, 2], context);
+  });
+
+  it('should give every execution and every loader a cache of its own', async () => {
+    const userLoader = createUserLoader();
+    const otherLoader = createUserLoader();
+    const context = {};
+
+    const first = getSharedLoader(userLoader, context, { variableValues: {} });
+    const second = getSharedLoader(userLoader, context, { variableValues: {} });
+    const other = getSharedLoader(otherLoader, context, { variableValues: {} });
+
+    expect(first).not.toBe(second);
+    expect(first).not.toBe(other);
   });
 });

@@ -1,10 +1,14 @@
 import {
   Args,
   BatchResolveField,
+  Loader,
   Parent,
   Query,
+  ResolveField,
   Resolver,
 } from '@nestjs/graphql';
+import type DataLoader from 'dataloader';
+import { AuthorLoader } from './author.loader.js';
 import { BlogService } from './blog.service.js';
 import { Author } from './models/author.js';
 import { Comment } from './models/comment.js';
@@ -41,6 +45,17 @@ export class PostsResolver {
         authors.find((author) => author.id === post.authorId),
       ]),
     );
+  }
+
+  /**
+   * A regular field resolver that loads through the shared `AuthorLoader`.
+   */
+  @ResolveField(() => Author)
+  writer(
+    @Parent() post: Post,
+    @Loader(AuthorLoader) authors: DataLoader<string, Author>,
+  ): Promise<Author> {
+    return authors.load(post.authorId);
   }
 
   /**

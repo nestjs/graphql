@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ApolloDriver } from '../../lib/drivers/index.js';
 import { ApolloDriverConfig } from '../../lib/index.js';
+import { AuthorLoader } from './author.loader.js';
 import { BlogService } from './blog.service.js';
+import { CommentsResolver } from './comments.resolver.js';
 import { PostsResolver } from './posts.resolver.js';
 
 @Module({
@@ -13,6 +15,6 @@ import { PostsResolver } from './posts.resolver.js';
       includeStacktraceInErrorResponses: false,
     }),
   ],
-  providers: [BlogService, PostsResolver],
+  providers: [BlogService, AuthorLoader, PostsResolver, CommentsResolver],
 })
 export class ApplicationModule {}

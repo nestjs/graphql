@@ -9,4 +9,6 @@ export class Comment {
   text: string;
 
   postId: string;
+
+  authorId: string;
 }

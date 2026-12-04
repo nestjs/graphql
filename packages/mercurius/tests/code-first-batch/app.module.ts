@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
 import { MercuriusDriver } from '../../lib/drivers/index.js';
 import { MercuriusDriverConfig } from '../../lib/index.js';
+import { AuthorLoader } from './author.loader.js';
 import { BlogService } from './blog.service.js';
+import { CommentsResolver } from './comments.resolver.js';
 import { PostsResolver } from './posts.resolver.js';
 
 @Module({
@@ -12,6 +14,6 @@ import { PostsResolver } from './posts.resolver.js';
       autoSchemaFile: true,
     }),
   ],
-  providers: [BlogService, PostsResolver],
+  providers: [BlogService, AuthorLoader, PostsResolver, CommentsResolver],
 })
 export class ApplicationModule {}

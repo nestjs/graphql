@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { BatchLoaderOptions } from '../interfaces/batch-loader-options.interface.js';
+import { BatchLoader } from '../interfaces/batch-loader.interface.js';
 import { normalizeResolverArgs } from './normalize-resolver-args.js';
 
 /**
@@ -7,7 +8,7 @@ import { normalizeResolverArgs } from './normalize-resolver-args.js';
  * optional `dataloader` peer dependency never leaks into the public type
  * definitions of this package.
  */
-interface BatchLoader {
+interface DataLoaderLike {
   load(key: any): Promise<any>;
 }
 
@@ -19,7 +20,7 @@ interface BatchKey {
 type BatchLoaderConstructor = new (
   batchFn: (keys: readonly any[]) => Promise<ArrayLike<any>>,
   options?: BatchLoaderOptions,
-) => BatchLoader;
+) => DataLoaderLike;
 
 const MISSING_DATALOADER_PACKAGE_MESSAGE =
   'The "dataloader" package is missing. Install it to use the @BatchResolveField() decorator ("$ npm i dataloader").';
@@ -140,7 +141,7 @@ export function createBatchFieldResolver(
     DataLoaderRef: BatchLoaderConstructor,
     args: any,
     context: any,
-  ): BatchLoader =>
+  ): DataLoaderLike =>
     new DataLoaderRef(async (keys: readonly BatchKey[]) => {
       const parents = keys.map((key) => key.parent);
       // Each batch gets the info of its own first parent, not that of the call
@@ -158,7 +159,7 @@ export function createBatchFieldResolver(
     args: any,
     context: any,
     info: any,
-  ): BatchLoader => {
+  ): DataLoaderLike => {
     if (!context || typeof context !== 'object') {
       if (!hasWarnedAboutContext) {
         hasWarnedAboutContext = true;
@@ -175,15 +176,7 @@ export function createBatchFieldResolver(
       // this call a loader of its own.
       return createLoader(DataLoaderRef, args, context);
     }
-    let scope = rootScope;
-    for (const key of getScopeKeys(context, info)) {
-      let next = scope.scopes.get(key);
-      if (!next) {
-        next = createLoaderScope();
-        scope.scopes.set(key, next);
-      }
-      scope = next;
-    }
+    const scope = getLoaderScope(rootScope, getScopeKeys(context, info));
     let loader = scope.loaders.get(argsKey);
     if (!loader) {
       loader = createLoader(DataLoaderRef, args, context);
@@ -209,11 +202,66 @@ export function createBatchFieldResolver(
 
 interface LoaderScope {
   scopes: WeakMap<object, LoaderScope>;
-  loaders: Map<string, BatchLoader>;
+  loaders: Map<string, DataLoaderLike>;
 }
 
 function createLoaderScope(): LoaderScope {
   return { scopes: new WeakMap(), loaders: new Map() };
+}
+
+function getLoaderScope(scope: LoaderScope, keys: object[]): LoaderScope {
+  for (const key of keys) {
+    let next = scope.scopes.get(key);
+    if (!next) {
+      next = createLoaderScope();
+      scope.scopes.set(key, next);
+    }
+    scope = next;
+  }
+  return scope;
+}
+
+const sharedLoaders = createLoaderScope();
+
+/**
+ * Returns the `DataLoader` a `BatchLoader` provider runs with in the current
+ * execution, shared by every field that asks for it with `@Loader()`, so that
+ * a key loaded by one field is served from the cache to the others.
+ */
+export function getSharedLoader(
+  batchLoader: BatchLoader,
+  context: any,
+  info: any,
+): DataLoaderLike | Promise<DataLoaderLike> {
+  const resolve = (DataLoaderRef: BatchLoaderConstructor) => {
+    const createLoader = () =>
+      new DataLoaderRef(
+        async (keys: readonly any[]) =>
+          mapBatchResultToParents(
+            await batchLoader.batch(keys as any[], context),
+            keys,
+            undefined,
+            batchLoader.constructor.name,
+          ),
+        batchLoader.dataLoader,
+      );
+    if (!context || typeof context !== 'object') {
+      return createLoader();
+    }
+    const scope = getLoaderScope(sharedLoaders, [
+      batchLoader,
+      ...getScopeKeys(context, info),
+    ]);
+    let loader = scope.loaders.get('');
+    if (!loader) {
+      loader = createLoader();
+      scope.loaders.set('', loader);
+    }
+    return loader;
+  };
+  return dataLoaderRef
+    ? resolve(dataLoaderRef)
+    : loadDataLoaderPackage().then(resolve);
 }
 
 /**

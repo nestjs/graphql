@@ -10,6 +10,7 @@ export * from './hide-field.decorator.js';
 export * from './info.decorator.js';
 export * from './input-type.decorator.js';
 export * from './interface-type.decorator.js';
+export * from './loader.decorator.js';
 export * from './mutation.decorator.js';
 export * from './object-type.decorator.js';
 export * from './parent.decorator.js';

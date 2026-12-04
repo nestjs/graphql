@@ -98,4 +98,44 @@ describe('Code-first - @BatchResolveField', () => {
       { method: 'author', size: 4 },
     ]);
   });
+  it('should share a @Loader() between fields, through one batch and one cache', async () => {
+    const response = await executeQuery(`
+      {
+        posts {
+          id
+          writer {
+            name
+          }
+          comments {
+            author {
+              name
+            }
+          }
+        }
+      }
+    `);
+
+    expect(response.data).toEqual({
+      posts: [
+        {
+          id: 'p1',
+          writer: { name: 'Kamil' },
+          comments: [
+            { author: { name: 'Manuel' } },
+            { author: { name: 'Kamil' } },
+          ],
+        },
+        { id: 'p2', writer: { name: 'Kamil' }, comments: [] },
+        {
+          id: 'p3',
+          writer: { name: 'Manuel' },
+          comments: [{ author: { name: 'Kamil' } }],
+        },
+        { id: 'p4', writer: { name: 'Manuel' }, comments: [] },
+      ],
+    });
+    expect(
+      blogService.batchCalls.filter((call) => call.method === 'authorLoader'),
+    ).toEqual([{ method: 'authorLoader', size: 2 }]);
+  });
 });

@@ -257,4 +257,48 @@ describe('Code-first - @BatchResolveField', () => {
       },
     });
   });
+  it('should share a @Loader() between fields, through one batch and one cache', async () => {
+    const response = await apolloClient.executeOperation({
+      query: gql`
+        {
+          posts {
+            id
+            writer {
+              name
+            }
+            comments {
+              author {
+                name
+              }
+            }
+          }
+        }
+      `,
+    });
+
+    expectSingleResult(response).toEqual({
+      posts: [
+        {
+          id: 'p1',
+          writer: { name: 'Kamil' },
+          comments: [
+            { author: { name: 'Manuel' } },
+            { author: { name: 'Kamil' } },
+          ],
+        },
+        { id: 'p2', writer: { name: 'Kamil' }, comments: [] },
+        {
+          id: 'p3',
+          writer: { name: 'Manuel' },
+          comments: [{ author: { name: 'Kamil' } }],
+        },
+        { id: 'p4', writer: { name: 'Manuel' }, comments: [] },
+      ],
+    });
+    // The comment authors, loaded a layer later, come from the cache that
+    // "Post.writer" filled.
+    expect(
+      blogService.batchCalls.filter((call) => call.method === 'authorLoader'),
+    ).toEqual([{ method: 'authorLoader', size: 2 }]);
+  });
 });

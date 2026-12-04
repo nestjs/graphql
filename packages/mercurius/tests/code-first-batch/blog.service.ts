@@ -22,9 +22,9 @@ const posts: Post[] = [
 ];
 
 const comments: Comment[] = [
-  { id: 'c1', text: 'Comment #1', postId: 'p1' },
-  { id: 'c2', text: 'Comment #2', postId: 'p1' },
-  { id: 'c3', text: 'Comment #3', postId: 'p3' },
+  { id: 'c1', text: 'Comment #1', postId: 'p1', authorId: 'a2' },
+  { id: 'c2', text: 'Comment #2', postId: 'p1', authorId: 'a1' },
+  { id: 'c3', text: 'Comment #3', postId: 'p3', authorId: 'a1' },
 ];
 
 @Injectable()
