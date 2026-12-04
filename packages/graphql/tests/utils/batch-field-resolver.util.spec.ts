@@ -144,6 +144,29 @@ describe('createBatchFieldResolver', () => {
     expect(batchFn.mock.calls[0][0]).toEqual([{ id: 1 }, { id: 2 }]);
   });
 
+  it('should batch reference resolvers, which are called without arguments', async () => {
+    const batchFn = vi.fn((references: unknown[]) =>
+      references.map(() => 'entity'),
+    );
+    const resolver = createBatchFieldResolver(batchFn, { name: 'test' });
+    const context = {};
+    const info = {};
+
+    // Apollo calls "__resolveReference(reference, context, info)".
+    await Promise.all([
+      resolver(parents[0], context, info),
+      resolver(parents[1], context, info),
+    ]);
+
+    expect(batchFn).toHaveBeenCalledTimes(1);
+    expect(batchFn).toHaveBeenCalledWith(
+      [parents[0], parents[1]],
+      undefined,
+      context,
+      info,
+    );
+  });
+
   it('should keep the loaders of separate requests apart', async () => {
     const batchFn = vi.fn((batchedParents: unknown[]) =>
       batchedParents.map(() => 'value'),

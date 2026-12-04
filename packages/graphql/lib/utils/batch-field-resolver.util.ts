@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { BatchLoaderOptions } from '../interfaces/batch-loader-options.interface.js';
+import { normalizeResolverArgs } from './normalize-resolver-args.js';
 
 /**
  * Structural type of a `DataLoader` instance. Declared locally so that the
@@ -191,12 +192,9 @@ export function createBatchFieldResolver(
     return loader;
   };
 
-  return function batchFieldResolver(
-    parent: any,
-    args: any,
-    context: any,
-    info: any,
-  ) {
+  return function batchFieldResolver(...resolverArgs: any[]) {
+    // Reference resolvers are called without the arguments object.
+    const [parent, args, context, info] = normalizeResolverArgs(resolverArgs);
     if (dataLoaderRef) {
       return resolveLoader(dataLoaderRef, args, context, info).load({
         parent,
