@@ -1,3 +1,4 @@
+import { buildSchema, execute, parse, subscribe } from 'graphql';
 import {
   createBatchFieldResolver,
   loadDataLoaderPackage,
@@ -288,6 +289,124 @@ describe('createBatchFieldResolver', () => {
       resolver(parents[0], circular, context, {}),
       resolver(parents[1], circular, context, {}),
     ]);
+
+    expect(batchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('createBatchFieldResolver within graphql-js', () => {
+  type Post = { id: number; authorId: number };
+
+  // Each batch tags its values with a version, so a value served from the
+  // cache of an earlier execution shows up as a stale version.
+  const createSchema = () => {
+    let version = 0;
+    const batchFn = vi.fn((posts: Post[]) => {
+      version++;
+      return posts.map((post) => `author-${post.authorId}-v${version}`);
+    });
+    const schema = buildSchema(`
+      type Post { id: Int! author: String! }
+      type Query { posts: [Post!]! }
+      type Subscription { postAdded: Post! }
+    `);
+    const postType = schema.getType('Post') as any;
+    postType.getFields().author.resolve = createBatchFieldResolver(batchFn, {
+      name: 'test',
+      dataLoader: { cacheKeyFn: (post: Post) => post.authorId },
+    });
+    return { schema, batchFn };
+  };
+
+  beforeAll(async () => {
+    await loadDataLoaderPackage();
+  });
+
+  it('should not serve one subscription event from the cache of another', async () => {
+    const { schema, batchFn } = createSchema();
+    async function* events() {
+      yield { postAdded: { id: 1, authorId: 7 } };
+      yield { postAdded: { id: 2, authorId: 7 } };
+    }
+    (schema.getSubscriptionType()!.getFields().postAdded as any).subscribe =
+      events;
+
+    const stream = (await subscribe({
+      schema,
+      document: parse('subscription { postAdded { author } }'),
+      // A subscription runs every one of its events with this very context.
+      contextValue: {},
+    })) as AsyncIterable<any>;
+    const authors: string[] = [];
+    for await (const result of stream) {
+      authors.push(result.data.postAdded.author);
+    }
+
+    expect(authors).toEqual(['author-7-v1', 'author-7-v2']);
+    expect(batchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not share loaders between executions that share a context', async () => {
+    const { schema, batchFn } = createSchema();
+    const rootValue = { posts: [{ id: 1, authorId: 7 }] };
+    const contextValue = {};
+    const run = () =>
+      execute({
+        schema,
+        document: parse('{ posts { author } }'),
+        rootValue,
+        contextValue,
+      }) as Promise<any>;
+
+    const first = await run();
+    const second = await run();
+
+    expect(first.data.posts[0].author).toEqual('author-7-v1');
+    expect(second.data.posts[0].author).toEqual('author-7-v2');
+    expect(batchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('should still batch the parents of every root field of an execution', async () => {
+    const { schema, batchFn } = createSchema();
+    const rootValue = {
+      posts: [
+        { id: 1, authorId: 7 },
+        { id: 2, authorId: 8 },
+      ],
+    };
+
+    const result = (await execute({
+      schema,
+      document: parse('{ a: posts { author } b: posts { author } }'),
+      rootValue,
+      contextValue: {},
+    })) as any;
+
+    expect(result.data.b[1].author).toEqual('author-8-v1');
+    expect(batchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('should give every subscription event loaders of its own, even with shared variables (graphql 17)', async () => {
+    // graphql 17 runs every event with the variables of the subscription
+    // itself: only the path the event starts from is new.
+    const batchFn = vi.fn((posts: unknown[]) => posts.map(() => 'value'));
+    const resolver = createBatchFieldResolver(batchFn, {
+      name: 'test',
+      dataLoader: { cacheKeyFn: () => 'same-key' },
+    });
+    const context = {};
+    const variableValues = {};
+    const eventInfo = () => {
+      const root = { prev: undefined, key: 'postAdded' };
+      return {
+        operation: { operation: 'subscription' },
+        variableValues,
+        path: { prev: root, key: 'author' },
+      };
+    };
+
+    await resolver({ id: 1 }, {}, context, eventInfo());
+    await resolver({ id: 1 }, {}, context, eventInfo());
 
     expect(batchFn).toHaveBeenCalledTimes(2);
   });

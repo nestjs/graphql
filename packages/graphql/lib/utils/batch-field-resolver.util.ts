@@ -117,14 +117,14 @@ export interface BatchFieldResolverOptions {
  * Wraps a batch method - one that receives every parent of the current
  * execution layer at once - into a field resolver that GraphQL can call once
  * per parent. The parents are accumulated by a `DataLoader` created lazily per
- * request (the GraphQL context object) and per field arguments.
+ * execution (see `getScopeKeys()`) and per field arguments.
  */
 export function createBatchFieldResolver(
   batchFn: (...args: any[]) => any,
   options: BatchFieldResolverOptions,
 ) {
   const { name, keyBy, dataLoader: dataLoaderOptions } = options;
-  const loadersByContext = new WeakMap<object, Map<string, BatchLoader>>();
+  const rootScope = createLoaderScope();
   let hasWarnedAboutContext = false;
 
   const userCacheKeyFn = dataLoaderOptions?.cacheKeyFn;
@@ -156,6 +156,7 @@ export function createBatchFieldResolver(
     DataLoaderRef: BatchLoaderConstructor,
     args: any,
     context: any,
+    info: any,
   ): BatchLoader => {
     if (!context || typeof context !== 'object') {
       if (!hasWarnedAboutContext) {
@@ -173,15 +174,19 @@ export function createBatchFieldResolver(
       // this call a loader of its own.
       return createLoader(DataLoaderRef, args, context);
     }
-    let loadersByArgs = loadersByContext.get(context);
-    if (!loadersByArgs) {
-      loadersByArgs = new Map<string, BatchLoader>();
-      loadersByContext.set(context, loadersByArgs);
+    let scope = rootScope;
+    for (const key of getScopeKeys(context, info)) {
+      let next = scope.scopes.get(key);
+      if (!next) {
+        next = createLoaderScope();
+        scope.scopes.set(key, next);
+      }
+      scope = next;
     }
-    let loader = loadersByArgs.get(argsKey);
+    let loader = scope.loaders.get(argsKey);
     if (!loader) {
       loader = createLoader(DataLoaderRef, args, context);
-      loadersByArgs.set(argsKey, loader);
+      scope.loaders.set(argsKey, loader);
     }
     return loader;
   };
@@ -193,12 +198,44 @@ export function createBatchFieldResolver(
     info: any,
   ) {
     if (dataLoaderRef) {
-      return resolveLoader(dataLoaderRef, args, context).load({ parent, info });
+      return resolveLoader(dataLoaderRef, args, context, info).load({
+        parent,
+        info,
+      });
     }
     return loadDataLoaderPackage().then((DataLoaderRef) =>
-      resolveLoader(DataLoaderRef, args, context).load({ parent, info }),
+      resolveLoader(DataLoaderRef, args, context, info).load({ parent, info }),
     );
   };
+}
+
+interface LoaderScope {
+  scopes: WeakMap<object, LoaderScope>;
+  loaders: Map<string, BatchLoader>;
+}
+
+function createLoaderScope(): LoaderScope {
+  return { scopes: new WeakMap(), loaders: new Map() };
+}
+
+/**
+ * The objects the loaders of a field hang off, each one narrowing the scope
+ * of the one before it, so that the loaders (and their cache) never outlive
+ * any of them: the request (the context), the execution (graphql-js coerces
+ * the variables into a new object for each one, while one context may serve
+ * several, e.g. every event of a subscription) and the subscription event
+ * (graphql 17 reuses the variables between events, but not the root path).
+ */
+function getScopeKeys(context: object, info: any): object[] {
+  const keys: unknown[] = [context, info?.variableValues];
+  if (info?.operation?.operation === 'subscription') {
+    let path = info.path;
+    while (path?.prev) {
+      path = path.prev;
+    }
+    keys.push(path);
+  }
+  return keys.filter((key): key is object => !!key && typeof key === 'object');
 }
 
 /**

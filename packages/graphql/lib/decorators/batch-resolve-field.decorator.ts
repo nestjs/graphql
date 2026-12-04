@@ -54,8 +54,9 @@ export interface BatchFieldMetadata {
  *
  * Registers a field resolver that is handed **every parent of the current
  * execution layer at once**, instead of being called once per parent. The
- * parents are accumulated by a `DataLoader` scoped to the current request,
- * which turns the usual N+1 round-trips into a single call.
+ * parents are accumulated by a `DataLoader` scoped to the current execution
+ * (a request, or a single event of a subscription), which turns the usual N+1
+ * round-trips into a single call.
  *
  * The method must return either a `Map` keyed by the parent objects (or by
  * `keyBy(parent)`), or an array holding one entry per parent, in the very same
