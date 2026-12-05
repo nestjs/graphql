@@ -50,6 +50,7 @@
     "@nestjs/common": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",
     "@nestjs/testing": "12.6.3",
+    "dataloader": "2.2.3",
     "fastify": "5.12.8",
     "mercurius": "16.13.0",
     "mercurius-integration-testing": "9.0.1"
