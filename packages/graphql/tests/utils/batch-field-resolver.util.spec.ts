@@ -182,6 +182,36 @@ describe('createBatchFieldResolver', () => {
     expect(batchFn).toHaveBeenCalledTimes(2);
   });
 
+  it('should leave no visible trace on the context', async () => {
+    const resolver = createBatchFieldResolver(
+      (batchedParents: unknown[]) => batchedParents.map(() => 'value'),
+      { name: 'test' },
+    );
+    const context = { user: 'abc' };
+
+    await resolver(parents[0], {}, context, {});
+
+    expect(Object.keys(context)).toEqual(['user']);
+    expect(JSON.stringify(context)).toBe('{"user":"abc"}');
+  });
+
+  it('should still batch the calls of a frozen context, apart from other contexts', async () => {
+    const batchFn = vi.fn((batchedParents: unknown[]) =>
+      batchedParents.map(() => 'value'),
+    );
+    const resolver = createBatchFieldResolver(batchFn, { name: 'test' });
+    const context = Object.freeze({});
+
+    await Promise.all([
+      resolver(parents[0], {}, context, {}),
+      resolver(parents[1], {}, context, {}),
+      resolver(parents[2], {}, Object.freeze({}), {}),
+    ]);
+
+    expect(batchFn).toHaveBeenCalledTimes(2);
+    expect(batchFn.mock.calls[0][0]).toEqual([parents[0], parents[1]]);
+  });
+
   it('should not batch parents requested with different arguments together', async () => {
     const batchFn = vi.fn((batchedParents: unknown[]) =>
       batchedParents.map(() => 'value'),

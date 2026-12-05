@@ -126,7 +126,7 @@ export function createBatchFieldResolver(
   options: BatchFieldResolverOptions,
 ) {
   const { name, keyBy, dataLoader: dataLoaderOptions } = options;
-  const rootScope = createLoaderScope();
+  const rootScope: LoaderScope = new Map();
   let hasWarnedAboutContext = false;
 
   const userCacheKeyFn = dataLoaderOptions?.cacheKeyFn;
@@ -177,10 +177,10 @@ export function createBatchFieldResolver(
       return createLoader(DataLoaderRef, args, context);
     }
     const scope = getLoaderScope(rootScope, getScopeKeys(context, info));
-    let loader = scope.loaders.get(argsKey);
+    let loader = scope.get(argsKey);
     if (!loader) {
       loader = createLoader(DataLoaderRef, args, context);
-      scope.loaders.set(argsKey, loader);
+      scope.set(argsKey, loader);
     }
     return loader;
   };
@@ -200,28 +200,46 @@ export function createBatchFieldResolver(
   };
 }
 
-interface LoaderScope {
-  scopes: WeakMap<object, LoaderScope>;
-  loaders: Map<string, DataLoaderLike>;
-}
+/**
+ * The loaders of one scope: by field arguments, or by `BatchLoader` provider.
+ */
+type LoaderScope = Map<unknown, DataLoaderLike>;
 
-function createLoaderScope(): LoaderScope {
-  return { scopes: new WeakMap(), loaders: new Map() };
-}
+const CHILD_SCOPES = Symbol('batch loader scopes');
+// For the keys that do not take a property (e.g., a frozen context).
+const childScopesOfSealedKeys = new WeakMap<
+  object,
+  Map<LoaderScope, LoaderScope>
+>();
 
+/**
+ * Walks down from `scope` through the scopes of `keys`, creating the missing
+ * ones. Each key holds its child scopes itself, on a hidden property (as Nest
+ * pins the context id on the GraphQL context), so that they are freed along
+ * with it: V8 frees the entries of a long-lived `WeakMap` only in full
+ * collections, which would promote every execution's loaders to the old space.
+ */
 function getLoaderScope(scope: LoaderScope, keys: object[]): LoaderScope {
   for (const key of keys) {
-    let next = scope.scopes.get(key);
+    let children: Map<LoaderScope, LoaderScope> | undefined =
+      key[CHILD_SCOPES] ?? childScopesOfSealedKeys.get(key);
+    if (!children) {
+      children = new Map();
+      if (!Reflect.defineProperty(key, CHILD_SCOPES, { value: children })) {
+        childScopesOfSealedKeys.set(key, children);
+      }
+    }
+    let next = children.get(scope);
     if (!next) {
-      next = createLoaderScope();
-      scope.scopes.set(key, next);
+      next = new Map();
+      children.set(scope, next);
     }
     scope = next;
   }
   return scope;
 }
 
-const sharedLoaders = createLoaderScope();
+const sharedLoaders: LoaderScope = new Map();
 
 /**
  * Returns the `DataLoader` a `BatchLoader` provider runs with in the current
@@ -248,14 +266,11 @@ export function getSharedLoader(
     if (!context || typeof context !== 'object') {
       return createLoader();
     }
-    const scope = getLoaderScope(sharedLoaders, [
-      batchLoader,
-      ...getScopeKeys(context, info),
-    ]);
-    let loader = scope.loaders.get('');
+    const scope = getLoaderScope(sharedLoaders, getScopeKeys(context, info));
+    let loader = scope.get(batchLoader);
     if (!loader) {
       loader = createLoader();
-      scope.loaders.set('', loader);
+      scope.set(batchLoader, loader);
     }
     return loader;
   };
