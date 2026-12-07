@@ -71,6 +71,15 @@ const ROOT_RESOLVER_TYPES = new Set<string>([
 const isObjectLike = (value: unknown): value is object =>
   typeof value === 'object' && value !== null;
 
+/**
+ * Same check as RxJS' `isObservable()`, which this package does not import
+ * (it does not declare `rxjs` as a peer dependency).
+ */
+const isObservable = (value: any): boolean =>
+  isObjectLike(value) &&
+  isFunction((value as any).lift) &&
+  isFunction((value as any).subscribe);
+
 @Injectable()
 export class ResolversExplorerService extends BaseExplorerService {
   private readonly logger = new Logger(ResolversExplorerService.name);
@@ -322,7 +331,14 @@ export class ResolversExplorerService extends BaseExplorerService {
     ) {
       const resolverFn = prototype[resolver.methodName];
       if (typeof resolverFn === 'function') {
-        return resolverFn.bind(instance);
+        return (...args: unknown[]) => {
+          const result = resolverFn.apply(instance, args);
+          // What the external context creator does with the result of a
+          // handler: wait for an Observable and resolve to its last value
+          return isObservable(result)
+            ? this.externalContextCreator.transformToResult(result)
+            : result;
+        };
       }
     }
 
