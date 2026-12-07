@@ -3,6 +3,8 @@ import * as ts from 'typescript';
 import { InputType, InterfaceType, ObjectType } from '../../lib/index.js';
 import { before } from '../../lib/plugin/compiler-plugin.js';
 import { PluginOptions } from '../../lib/plugin/merge-options.js';
+import { pluginDebugLogger } from '../../lib/plugin/plugin-debug-logger.js';
+import { ModelClassVisitor } from '../../lib/plugin/visitors/model-class.visitor.js';
 import {
   createCatDtoAltText,
   createCatDtoTextAltTranspiled,
@@ -377,6 +379,27 @@ class Test2 {}
         "
       `);
     });
+
+    it('when the name is the only argument', () => {
+      const source = `
+const NAME = 'ConstName';
+
+/** test1 description */
+@ObjectType('name')
+export class Test1 {}
+
+/** test2 description */
+@InputType(NAME)
+export class Test2 {}
+`;
+      const actual = transpile(source, { introspectComments: true });
+      expect(actual).toContain(
+        `ObjectType('name', { description: "test1 description" })`,
+      );
+      expect(actual).toContain(
+        `InputType(NAME, { description: "test2 description" })`,
+      );
+    });
   });
 
   it('should amend Field decorator with introspection data', () => {
@@ -464,5 +487,297 @@ export class ClassA {
     const actual = transpile(source, {});
     expect(actual).toContain('multipleEnum: { type: () => MultipleEnum }');
     expect(actual).toContain('singleEnum: { type: () => SingleEnum }');
+  });
+});
+
+describe('API model properties: members the plugin cannot process', () => {
+  const source = `
+@ObjectType()
+class Model {
+   @Field()
+   decorated: string;
+
+   undecorated: string;
+}
+`;
+
+  beforeEach(() => {
+    vi.spyOn(
+      ModelClassVisitor.prototype as any,
+      'createFieldMetadata',
+    ).mockImplementation(() => {
+      throw new Error('Unsupported type');
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('should leave the members as written and log the error in debug mode', () => {
+    const debug = vi
+      .spyOn(pluginDebugLogger, 'debug')
+      .mockImplementation(() => undefined);
+
+    const actual = transpile(source, { debug: true });
+
+    expect(actual).toContain('Field()');
+    expect(actual).toContain('return {};');
+    expect(debug).toHaveBeenCalledWith(
+      'Could not process the member "decorated", so its "@Field()" decorator is left as written: Unsupported type',
+    );
+    expect(debug).toHaveBeenCalledWith(
+      'Could not process the member "undecorated", so it is not added to the metadata: Unsupported type',
+    );
+  });
+
+  it('should not log the error outside of debug mode', () => {
+    const debug = vi
+      .spyOn(pluginDebugLogger, 'debug')
+      .mockImplementation(() => undefined);
+
+    transpile(source, {});
+
+    expect(debug).not.toHaveBeenCalled();
+  });
+});
+
+describe('API model properties: type functions that are not inline arrows', () => {
+  it('should keep a Field type function that is not an inline arrow function', () => {
+    const source = `
+import { Int } from '@nestjs/graphql';
+
+enum Role {
+  Member = 'member',
+  Guest = 'guest',
+}
+
+const roleType = () => Role;
+const fieldOptions = { nullable: true };
+declare const untypedType: any;
+
+@InputType()
+class SignupInput {
+   @Field(roleType)
+   role: string;
+
+   @Field(roleType, { nullable: true })
+   secondaryRole?: string;
+
+   @Field(function () { return Int; })
+   seats: number;
+
+   @Field((() => Int))
+   parenthesized: number;
+
+   @Field((() => Int) as any)
+   cast: number;
+
+   @Field(untypedType, { nullable: true })
+   untyped: number;
+
+   @Field(untypedType)
+   ambiguous: number;
+
+   @Field(fieldOptions)
+   name?: string;
+
+   @Field(undefined, { nullable: true })
+   nickname: string;
+
+   @Field(void 0, { nullable: true })
+   alias: string;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('Field(roleType, {})');
+    expect(actual).toContain('Field(roleType, { nullable: true })');
+    expect(actual).toContain('Field(function () { return Int; }, {})');
+    expect(actual).toContain(`__decorate([
+    Field((() => Int), {})
+], SignupInput.prototype, "parenthesized", void 0);`);
+    // The "as any" cast is erased by the emit
+    expect(actual).toContain(`__decorate([
+    Field((() => Int), {})
+], SignupInput.prototype, "cast", void 0);`);
+    expect(actual).toContain('Field(untypedType, { nullable: true })');
+    // A single argument typed "any" is ambiguous and still read as options
+    expect(actual).toContain('Field(() => Number, { ...{}, ...untypedType })');
+    expect(actual).toContain(
+      'Field(() => String, { ...{ nullable: true }, ...fieldOptions })',
+    );
+    expect(actual).toContain(`__decorate([
+    Field(() => String, { nullable: true })
+], SignupInput.prototype, "nickname", void 0);`);
+    expect(actual).toContain(`__decorate([
+    Field(() => String, { nullable: true })
+], SignupInput.prototype, "alias", void 0);`);
+  });
+});
+
+describe('API model properties: spread and computed members in options', () => {
+  it('should amend Field decorator when its options contain a spread or a computed member', () => {
+    const source = `
+const sharedOptions = { description: 'Shared' };
+const key = 'description';
+
+enum Role {
+    Member = 'member',
+    Viewer = 'viewer',
+}
+
+@InputType()
+export class Model {
+   @Field({ ...sharedOptions })
+   role: Role;
+
+   @Field({ ...sharedOptions, nullable: true })
+   role1: Role;
+
+   @Field({ [key]: 'Computed' })
+   role2?: Role;
+}
+
+/** model description */
+@InputType({ ...sharedOptions })
+export class Model1 {}
+`;
+
+    const actual = transpile(source, { introspectComments: true });
+    expect(actual).toContain(
+      'Field(() => Role, { ...{}, ...{ ...sharedOptions } })',
+    );
+    expect(actual).toContain(
+      'Field(() => Role, { ...{}, ...{ ...sharedOptions, nullable: true } })',
+    );
+    expect(actual).toContain(
+      "Field(() => Role, { ...{ nullable: true }, ...{ [key]: 'Computed' } })",
+    );
+    expect(actual).toContain(
+      'InputType({ ...{ description: "model description" }, ...{ ...sharedOptions } })',
+    );
+  });
+});
+
+describe('API model properties: arrays of optional items', () => {
+  it('should keep the array depth when the item type is a union with undefined', () => {
+    const source = `
+type Maybe<T> = T | undefined;
+
+@InputType()
+export class Guest {
+    name: string;
+}
+
+@InputType()
+export class InviteInput {
+    teamIds: Maybe<string>[];
+    scores: (number | undefined)[];
+    matrix: Maybe<string>[][];
+    guests: Maybe<Guest>[];
+    optionalIds?: Maybe<string>[];
+
+    @Field()
+    tags: Maybe<string>[];
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('teamIds: { type: () => [String] }');
+    expect(actual).toContain('scores: { type: () => [Number] }');
+    expect(actual).toContain('matrix: { type: () => [[String]] }');
+    expect(actual).toMatch(/guests: \{ type: \(\) => \[(\w+\.)?Guest\] \}/);
+    expect(actual).toContain(
+      'optionalIds: { nullable: true, type: () => [String] }',
+    );
+    expect(actual).toContain('Field(() => [String], {})');
+  });
+});
+
+describe('API model properties: Promise, Observable and import look-alikes', () => {
+  it('should not mistake a type for a Promise, an Observable or an import because of its name or path', () => {
+    const source = `
+enum PromiseToPayStatus {
+    Proposed = 'PROPOSED',
+    Kept = 'KEPT',
+}
+
+enum ReimportMode {
+    Full = 'FULL',
+    Delta = 'DELTA',
+}
+
+export enum ObservableKind {
+    Hot = 'HOT',
+    Cold = 'COLD',
+}
+
+export enum Role {
+    Admin = 'ADMIN',
+    User = 'USER',
+}
+
+@InputType()
+export class Payer {
+    name: string;
+}
+
+@InputType()
+export class PayInput {
+    @Field()
+    status: PromiseToPayStatus;
+
+    @Field()
+    mode: ReimportMode;
+
+    @Field()
+    kind: ObservableKind;
+
+    @Field()
+    role: Role;
+
+    @Field()
+    cosigner: Payer;
+
+    payer: Payer;
+    previousStatus: PromiseToPayStatus;
+    lazyStatus: Promise<PromiseToPayStatus>;
+    lazyRole: Promise<Role>;
+}
+`;
+    const options: ts.CompilerOptions = {
+      ...defaultCompilerOptions,
+      module: ts.ModuleKind.CommonJS,
+    };
+    // Exported types are printed with the path of the file they come from
+    const filename = 'PromisePay/pay.input.ts';
+    const fakeProgram = ts.createProgram([filename], options);
+
+    const actual = ts.transpileModule(source, {
+      compilerOptions: options,
+      fileName: filename,
+      transformers: {
+        before: [before({}, fakeProgram)],
+      },
+    }).outputText;
+
+    expect(actual).toContain('Field(() => PromiseToPayStatus, {})');
+    expect(actual).toContain('Field(() => ReimportMode, {})');
+    expect(actual).toContain(
+      'Field(() => require("./pay.input").ObservableKind, {})',
+    );
+    expect(actual).toContain('Field(() => require("./pay.input").Role, {})');
+    expect(actual).toContain('Field(() => require("./pay.input").Payer, {})');
+    expect(actual).toContain(
+      'payer: { type: () => require("./pay.input").Payer }',
+    );
+    expect(actual).toContain(
+      'previousStatus: { type: () => PromiseToPayStatus }',
+    );
+    expect(actual).toContain('lazyStatus: { type: () => PromiseToPayStatus }');
+    expect(actual).toContain(
+      'lazyRole: { type: () => require("./pay.input").Role }',
+    );
   });
 });

@@ -1,5 +1,6 @@
+import { unwrapResolverError } from '@apollo/server/errors';
 import { INestApplication, Module } from '@nestjs/common';
-import { GraphQLModule, Query, Resolver } from '@nestjs/graphql';
+import { GraphQLModule, Query, Resolver, Subscription } from '@nestjs/graphql';
 import { Test } from '@nestjs/testing';
 import { GraphQLError, ValidationContext } from 'graphql';
 import { Client, createClient } from 'graphql-ws';
@@ -10,6 +11,12 @@ import {
   ApolloDriverConfig,
   ApolloFederationDriver,
 } from '../../lib/index.js';
+
+class DatabaseError extends Error {}
+
+const findOrderStatus = async (): Promise<string> => {
+  throw new DatabaseError('relation "orders_internal" does not exist');
+};
 
 @Resolver()
 class AppResolver {
@@ -26,6 +33,16 @@ class AppResolver {
   @Query(() => String)
   failing(): string {
     throw new Error('connection to db-internal.local:5432 refused');
+  }
+
+  @Query(() => String)
+  orderStatus(): Promise<string> {
+    return findOrderStatus();
+  }
+
+  @Subscription(() => String)
+  async *orderStatusChanged() {
+    yield { orderStatusChanged: await findOrderStatus() };
   }
 }
 
@@ -56,10 +73,14 @@ describe.each([
           autoSchemaFile: true,
           includeStacktraceInErrorResponses: false,
           validationRules: [NoSecretRule],
-          formatError: (formattedError) =>
-            formattedError.extensions?.code === 'INTERNAL_SERVER_ERROR'
+          formatError: (formattedError, error) => {
+            if (unwrapResolverError(error) instanceof DatabaseError) {
+              return { message: 'Database error' };
+            }
+            return formattedError.extensions?.code === 'INTERNAL_SERVER_ERROR'
               ? { message: 'Internal server error' }
-              : formattedError,
+              : formattedError;
+          },
           subscriptions: { 'graphql-ws': { onSubscribe } },
         }),
       ],
@@ -127,6 +148,19 @@ describe.each([
     expect(await overWebSocket('{ failing }')).toEqual({
       data: null,
       errors: [{ message: 'Internal server error' }],
+    });
+  });
+
+  it('should let "formatError" unwrap what a subscription iterator throws', async () => {
+    const httpResult = await overHttp('{ orderStatus }');
+    expect(httpResult.errors).toEqual([{ message: 'Database error' }]);
+
+    expect(await overWebSocket('{ orderStatus }')).toEqual({
+      data: null,
+      errors: [{ message: 'Database error' }],
+    });
+    expect(await overWebSocket('subscription { orderStatusChanged }')).toEqual({
+      errors: [{ message: 'Database error' }],
     });
   });
 });

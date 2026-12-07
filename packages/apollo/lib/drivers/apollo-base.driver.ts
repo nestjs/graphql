@@ -29,7 +29,7 @@ import {
   ValidationContext,
   ValidationRule,
 } from 'graphql';
-import omit from 'lodash.omit';
+import { STATUS_CODES } from 'http';
 import { GraphiQLPlaygroundPlugin } from '../graphiql/graphiql-playground.plugin.js';
 import { GraphiQLOptions } from '../graphiql/interfaces/graphiql-options.interface.js';
 import { ApolloDriverConfig } from '../interfaces/index.js';
@@ -40,6 +40,7 @@ import { createAsyncIterator } from '../utils/async-iterator.util.js';
  * not declare but that are forwarded to graphql-ws all the same.
  */
 type GraphQLWsServerConfig = GraphQLWsSubscriptionsConfig & {
+  isProd?: boolean;
   validate?: (
     schema: GraphQLSchema,
     document: DocumentNode,
@@ -79,6 +80,16 @@ const NoIntrospection: ValidationRule = (context: ValidationContext) => ({
   },
 });
 
+/**
+ * The error a GraphQLError wraps: graphql 17 (and graphql-ws on it) sets
+ * "cause" in place of the deprecated "originalError".
+ */
+const getOriginalError = (error: GraphQLError): Error | undefined =>
+  error.originalError ??
+  ((error as { cause?: unknown }).cause instanceof Error
+    ? ((error as { cause?: unknown }).cause as Error)
+    : undefined);
+
 const apolloPredefinedExceptions: Partial<Record<HttpStatus, string>> = {
   [HttpStatus.BAD_REQUEST]: ApolloServerErrorCode.BAD_REQUEST,
   [HttpStatus.UNPROCESSABLE_ENTITY]: ApolloServerErrorCode.BAD_USER_INPUT,
@@ -115,11 +126,13 @@ export abstract class ApolloBaseDriver<
   }
 
   public async mergeDefaultOptions(options: T): Promise<T> {
-    let defaults: ApolloDriverConfig = {
+    const defaults: ApolloDriverConfig = {
       path: '/graphql',
       fieldResolverEnhancers: [],
       stopOnTerminationSignals: false,
     };
+
+    options = await super.mergeDefaultOptions(options, defaults);
 
     // `graphiql` wins over the deprecated `playground` alias; when neither is
     // set, GraphiQL is enabled outside of production.
@@ -128,30 +141,20 @@ export abstract class ApolloBaseDriver<
       options.playground ??
       process.env.NODE_ENV !== 'production';
 
+    let landingPagePlugin: ApolloServerPlugin;
     if (useGraphiQL) {
       const graphiQlPlaygroundOpts: GraphiQLOptions =
         typeof useGraphiQL === 'object' ? { ...useGraphiQL } : {};
       graphiQlPlaygroundOpts.url ??= options.path;
-
-      defaults = {
-        ...defaults,
-        plugins: [new GraphiQLPlaygroundPlugin(graphiQlPlaygroundOpts)],
-      };
+      landingPagePlugin = new GraphiQLPlaygroundPlugin(graphiQlPlaygroundOpts);
     } else {
-      defaults = {
-        ...defaults,
-        plugins: [ApolloServerPluginLandingPageDisabled()],
-      };
+      landingPagePlugin = ApolloServerPluginLandingPageDisabled();
     }
 
-    options = await super.mergeDefaultOptions(
-      options,
-      omit(defaults, 'plugins'),
-    );
-
-    (options as ApolloDriverConfig).plugins = (options.plugins || []).concat(
-      defaults.plugins || [],
-    );
+    (options as ApolloDriverConfig).plugins = [
+      ...(options.plugins || []),
+      landingPagePlugin,
+    ];
 
     this.normalizeSubscriptionsPath(options);
     this.wrapContextResolver(options);
@@ -210,6 +213,7 @@ export abstract class ApolloBaseDriver<
     return {
       ...subscriptions,
       'graphql-ws': {
+        ...this.createGraphQLWsCloseReasonMasking(options),
         ...graphqlWsConfig,
         ...this.createGraphQLWsValidation(
           this.isIntrospectionEnabled(options),
@@ -231,6 +235,21 @@ export abstract class ApolloBaseDriver<
   private isIntrospectionEnabled(options: ApolloDriverConfig): boolean {
     const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? '';
     return options.introspection ?? nodeEnv !== 'production';
+  }
+
+  /**
+   * An error thrown outside of execution (e.g. by "context" or by a graphql-ws
+   * hook) closes the socket. graphql-ws sends its message as the close reason
+   * unless "isProd" is set, which it otherwise reads from "NODE_ENV" alone.
+   * Withhold it in production as Apollo Server resolves it: "nodeEnv", else
+   * "NODE_ENV". Only ever hides more than graphql-ws would by itself, and an
+   * "isProd" set in the "graphql-ws" configuration takes precedence.
+   */
+  private createGraphQLWsCloseReasonMasking(
+    options: ApolloDriverConfig,
+  ): GraphQLWsServerConfig {
+    const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+    return nodeEnv === 'production' ? { isProd: true } : {};
   }
 
   private createGraphQLWsValidation(
@@ -298,7 +317,7 @@ export abstract class ApolloBaseDriver<
                 code: formattedError.extensions?.code ?? getDefaultCode(error),
               },
             },
-            error,
+            this.toResolverErrorShape(error),
           );
         } catch {
           return {
@@ -331,12 +350,31 @@ export abstract class ApolloBaseDriver<
         // Errors raised before execution (e.g. by validation) have no
         // original error, unlike those thrown by a subscription's iterator
         return formatErrors(errors, (error) =>
-          error.originalError
+          getOriginalError(error)
             ? ApolloServerErrorCode.INTERNAL_SERVER_ERROR
             : ApolloServerErrorCode.GRAPHQL_VALIDATION_FAILED,
         );
       },
     };
+  }
+
+  /**
+   * graphql-ws wraps what a subscription's iterator throws in an error that
+   * has the original error but neither path nor nodes, which Apollo Server's
+   * "unwrapResolverError()" leaves wrapped: "formatError" would not recognize
+   * an error it does recognize when a resolver throws it. Only the error
+   * handed to "formatError" gets the (empty) path, not the one that is sent.
+   */
+  private toResolverErrorShape(error: GraphQLError): GraphQLError {
+    const originalError = getOriginalError(error);
+    if (!originalError || error.path || error.nodes) {
+      return error;
+    }
+    return new GraphQLError(error.message, {
+      path: [],
+      originalError,
+      extensions: error.extensions,
+    });
   }
 
   public subscriptionWithFilter(
@@ -448,6 +486,7 @@ export abstract class ApolloBaseDriver<
 
     await server.start();
 
+    this.rejectEmptyPathParams(app, path);
     app.route({
       url: path,
       method: ['GET', 'POST', 'OPTIONS'],
@@ -464,6 +503,22 @@ export abstract class ApolloBaseDriver<
     // `ResolverDecoratorHost` so that consumers can instrument (and measure)
     // the entire lifecycle of a single GraphQL operation.
     const resolverDecoratorHost = () => this.resolverDecoratorHost;
+    // The "request end" hook of each operation whose "request start" hook
+    // completed, until it is called. Removed before the call, so that it is
+    // called once whichever of the events below comes first.
+    const pendingEndHooks = new WeakMap<
+      object,
+      (endRequestContext: any, errors?: readonly GraphQLError[]) => void
+    >();
+    const endRequest = (
+      requestContext: object,
+      endRequestContext: any,
+      errors?: readonly GraphQLError[],
+    ) => {
+      const endHook = pendingEndHooks.get(requestContext);
+      pendingEndHooks.delete(requestContext);
+      endHook?.(endRequestContext, errors);
+    };
 
     return {
       async requestDidStart(requestContext: any) {
@@ -481,6 +536,16 @@ export abstract class ApolloBaseDriver<
         // A failing start hook fails the operation instead of being ignored
         const state = await host.onRequestStart(hookContext);
 
+        pendingEndHooks.set(requestContext, (endRequestContext, errors) =>
+          host.onRequestEnd({
+            ...hookContext,
+            operationName:
+              endRequestContext.operationName ?? hookContext.operationName,
+            errors,
+            state,
+          }),
+        );
+
         return {
           async willSendResponse(endRequestContext: any) {
             const body = endRequestContext.response?.body;
@@ -488,15 +553,29 @@ export abstract class ApolloBaseDriver<
               endRequestContext.errors ??
               (body?.kind === 'single' ? body.singleResult?.errors : undefined);
 
-            host.onRequestEnd({
-              ...hookContext,
-              operationName:
-                endRequestContext.operationName ?? hookContext.operationName,
-              errors,
-              state,
-            });
+            endRequest(requestContext, endRequestContext, errors);
           },
         };
+      },
+      // Apollo Server does not call "willSendResponse" when processing an
+      // operation fails with an error it does not expect (thrown by the
+      // persisted queries cache or by a plugin, for instance): it reports the
+      // error here, and the operation ends here as well.
+      async unexpectedErrorProcessingRequest({ requestContext, error }: any) {
+        const errors = [
+          error instanceof GraphQLError
+            ? error
+            : new GraphQLError(error?.message ?? String(error), {
+                originalError: error instanceof Error ? error : undefined,
+              }),
+        ];
+        try {
+          endRequest(requestContext, requestContext, errors);
+        } catch (err) {
+          // Apollo Server answers "Internal server error" already: rethrown,
+          // the error of the hook would be sent to the client in its place
+          requestContext.logger?.error(`The "request end" hook failed: ${err}`);
+        }
       },
     };
   }
@@ -608,8 +687,18 @@ export abstract class ApolloBaseDriver<
       let error: GraphQLError;
 
       const httpStatus = exceptionRef.getStatus();
+      let message = exceptionRef.message;
+      let response = exceptionRef.getResponse();
+      // An Error given as the response (e.g. "new BadGatewayException(err)")
+      // is not meant for the client: its properties may hold, for instance,
+      // the outbound request of an HTTP client error. As the HTTP adapters
+      // do, send the standard message and body of the status instead.
+      if (response instanceof Error) {
+        message = STATUS_CODES[httpStatus] ?? 'Error';
+        response = { statusCode: httpStatus, message };
+      }
       if (httpStatus in apolloPredefinedExceptions) {
-        error = new GraphQLError(exceptionRef.message, {
+        error = new GraphQLError(message, {
           path: formattedError.path,
           extensions: {
             ...formattedError.extensions,
@@ -617,7 +706,7 @@ export abstract class ApolloBaseDriver<
           },
         });
       } else {
-        error = new GraphQLError(exceptionRef.message, {
+        error = new GraphQLError(message, {
           path: formattedError.path,
           extensions: {
             ...formattedError.extensions,
@@ -626,7 +715,6 @@ export abstract class ApolloBaseDriver<
           },
         });
       }
-      const response = exceptionRef.getResponse();
       if (response) {
         error.extensions['originalError'] = response;
       }

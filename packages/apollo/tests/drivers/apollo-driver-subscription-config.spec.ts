@@ -1,3 +1,4 @@
+import { unwrapResolverError } from '@apollo/server/errors';
 import { ModulesContainer } from '@nestjs/core';
 import { buildSchema, GraphQLError, parse } from 'graphql';
 import { ApolloDriver, ApolloDriverConfig } from '../../lib/index.js';
@@ -53,6 +54,19 @@ describe('ApolloDriver graphql-ws subscription config', () => {
     expect(refuses({ nodeEnv: 'development' })).toBe(false);
   });
 
+  it('should withhold the close reason in production, resolved as Apollo Server does', () => {
+    const isProd = (options: Partial<ApolloDriverConfig>) =>
+      getConfig({ subscriptions: { 'graphql-ws': {} }, ...options }).isProd;
+
+    expect(isProd({})).toBeUndefined();
+    expect(isProd({ nodeEnv: 'production' })).toBe(true);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(isProd({})).toBe(true);
+    // Left to graphql-ws, which withholds it whenever NODE_ENV is production
+    expect(isProd({ nodeEnv: 'development' })).toBeUndefined();
+  });
+
   it('should refuse introspection after a custom "validate", and keep its errors', () => {
     const customError = new GraphQLError('custom');
     const customValidate = vi.fn((_schema, document) =>
@@ -90,5 +104,31 @@ describe('ApolloDriver graphql-ws subscription config', () => {
 
     const allowed = await onSubscribe({}, '2', { query: '{ hello }' });
     expect(allowed).toEqual(expect.objectContaining({ schema }));
+  });
+
+  it('should hand "formatError" an unwrappable error for what a subscription iterator throws (graphql 17 "cause")', async () => {
+    class DatabaseError extends Error {}
+    const dbError = new DatabaseError('relation "orders_internal" missing');
+    // What graphql-ws builds on graphql 17: no "originalError", but "cause"
+    const iteratorError = new GraphQLError(dbError.message);
+    (iteratorError as any).cause = dbError;
+
+    const formatError = vi.fn((formattedError: any, error: unknown) => ({
+      message: formattedError.message,
+      extensions: formattedError.extensions,
+      unwrapped: unwrapResolverError(error) === dbError,
+    }));
+    const { onError } = getConfig({
+      formatError,
+      subscriptions: { 'graphql-ws': {} },
+    });
+
+    expect(await onError({}, '1', {}, [iteratorError])).toEqual([
+      {
+        message: dbError.message,
+        extensions: { code: 'INTERNAL_SERVER_ERROR' },
+        unwrapped: true,
+      },
+    ]);
   });
 });

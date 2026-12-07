@@ -5,6 +5,7 @@ import { gql } from 'graphql-tag';
 import { DefinitionsGeneratorOptions } from '../graphql-ast.explorer.js';
 import { GraphQLDefinitionsFactory } from '../graphql-definitions.factory.js';
 import { extend } from '../utils/index.js';
+import { joinTypeDefs } from '../utils/join-type-defs.util.js';
 
 const DEFAULT_ROOT_TYPE_NAMES: Record<string, string> = {
   query: 'Query',
@@ -37,7 +38,7 @@ export class GraphQLFederationDefinitionsFactory extends GraphQLDefinitionsFacto
     );
 
     const typeDefsDocument = gql`
-      ${mergedTypeDefs}
+      ${joinTypeDefs(mergedTypeDefs)}
     `;
     const schema = buildSubgraphSchema([
       {

@@ -35,8 +35,11 @@ export const GraphQLISODateTime = new GraphQLScalarType({
   parseValue(value: unknown) {
     return coerceDateTime(value);
   },
-  serialize(value: Date) {
-    return value instanceof Date ? value.toISOString() : null;
+  // Also called on default values (when the schema is printed, introspected
+  // or rebuilt with "mapSchema()"), which may still be held in their input
+  // form, so "null" here would silently replace the declared default.
+  serialize(value: unknown) {
+    return coerceDateTime(value).toISOString();
   },
   parseLiteral(ast: ValueNode) {
     if (ast.kind !== Kind.STRING) {

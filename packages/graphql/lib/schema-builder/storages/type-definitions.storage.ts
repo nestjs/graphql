@@ -4,6 +4,7 @@ import {
   GraphQLInputObjectType,
   GraphQLInterfaceType,
   GraphQLObjectType,
+  GraphQLSchema,
   GraphQLUnionType,
 } from 'graphql';
 import { EnumDefinition } from '../factories/enum-definition.factory.js';
@@ -30,6 +31,44 @@ export class AmbiguousOutputTypeNameError extends Error {
   }
 }
 
+/**
+ * The object types generated for one schema, by class. The "resolveType"
+ * functions of a schema read them at run time, when the storage may already
+ * have been cleared to generate another schema.
+ */
+export class GeneratedObjectTypes {
+  private readonly definitions = new Map<Function, ObjectTypeDefinition>();
+  private schemaDefinitions?: ObjectTypeDefinition[];
+
+  add(definition: ObjectTypeDefinition) {
+    this.definitions.set(definition.target, definition);
+  }
+
+  /**
+   * Records which of the generated object types are part of the schema built
+   * from them. A generated type that no field references and that implements
+   * no referenced interface is left out of the schema, and may share its name
+   * with a type that is in the schema.
+   */
+  bindSchema(schema: GraphQLSchema) {
+    this.schemaDefinitions = Array.from(this.definitions.values()).filter(
+      ({ type }) => schema.getType(type.name) === type,
+    );
+  }
+
+  getName(target: Function): string | undefined {
+    return this.definitions.get(target)?.type.name;
+  }
+
+  /**
+   * Returns the generated object types that are part of the schema, or all of
+   * them if the schema has not been built yet.
+   */
+  getAll(): ObjectTypeDefinition[] {
+    return this.schemaDefinitions ?? Array.from(this.definitions.values());
+  }
+}
+
 @Injectable()
 export class TypeDefinitionsStorage {
   private readonly interfaceTypeDefinitions = new Map<
@@ -46,6 +85,7 @@ export class TypeDefinitionsStorage {
     Function,
     InputTypeDefinition
   >();
+  private generatedObjectTypes = new GeneratedObjectTypes();
   private readonly outputTypesByName = new Map<string, GqlOutputType>();
   private readonly ambiguousOutputTypeNames = new Set<string>();
   private readonly rootTypesByName = new Map<string, GraphQLObjectType>();
@@ -107,9 +147,19 @@ export class TypeDefinitionsStorage {
   }
 
   addObjectTypes(objectDefs: ObjectTypeDefinition[]) {
-    objectDefs.forEach((item) =>
-      this.objectTypeDefinitions.set(item.target, item),
-    );
+    objectDefs.forEach((item) => {
+      this.objectTypeDefinitions.set(item.target, item);
+      this.generatedObjectTypes.add(item);
+    });
+  }
+
+  /**
+   * Returns the object types of the schema being generated. Unlike the other
+   * lookups, the returned collection is not emptied by `clear()`, so the
+   * "resolveType" functions of a schema keep reading the types of that schema.
+   */
+  getGeneratedObjectTypes(): GeneratedObjectTypes {
+    return this.generatedObjectTypes;
   }
 
   getObjectTypeByTarget(type: Function): ObjectTypeDefinition {
@@ -211,6 +261,8 @@ export class TypeDefinitionsStorage {
     this.unionTypeDefinitions.clear();
     this.objectTypeDefinitions.clear();
     this.inputTypeDefinitions.clear();
+    // Replaced rather than cleared: the schemas generated so far keep theirs.
+    this.generatedObjectTypes = new GeneratedObjectTypes();
     this.outputTypesByName.clear();
     this.ambiguousOutputTypeNames.clear();
     this.rootTypesByName.clear();

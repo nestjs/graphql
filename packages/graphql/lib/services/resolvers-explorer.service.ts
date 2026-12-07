@@ -124,10 +124,6 @@ export class ResolversExplorerService extends BaseExplorerService {
     moduleRef: Module,
   ): ResolverMetadata[] {
     const { instance } = wrapper;
-    if (!instance) {
-      return undefined;
-    }
-    const prototype = Object.getPrototypeOf(instance);
     const predicate = (
       resolverType: string,
       isReferenceResolver: boolean,
@@ -138,6 +134,12 @@ export class ResolversExplorerService extends BaseExplorerService {
       (!isReferenceResolver &&
         !isPropertyResolver &&
         (isTypeReference || !ROOT_RESOLVER_TYPES.has(resolverType)));
+
+    if (!instance) {
+      this.assertHandlersCanBeBound(wrapper, moduleRef, predicate);
+      return undefined;
+    }
+    const prototype = Object.getPrototypeOf(instance);
 
     const resolvers = this.metadataScanner
       .getAllMethodNames(prototype)
@@ -249,13 +251,14 @@ export class ResolversExplorerService extends BaseExplorerService {
 
       const resolverCallback = async (...args: any[]) => {
         let contextInstance: T;
+        let contextId: ContextId | undefined;
         try {
           const gqlContext = paramsFactory.exchangeKeyForValue(
             GqlParamtype.CONTEXT,
             undefined,
             args,
           );
-          const contextId = this.getContextId(gqlContext);
+          contextId = this.getContextId(gqlContext);
           this.registerContextProvider(gqlContext, contextId);
           contextInstance = await this.injector.loadPerContext(
             instance,
@@ -288,15 +291,30 @@ export class ResolversExplorerService extends BaseExplorerService {
           // dependencies) could not be instantiated: route the error through
           // the filters bound to the resolver, like the HTTP router does.
           const handler = prototype[resolver.methodName];
-          if (creationErrorHandler === undefined) {
-            creationErrorHandler = this.createCreationErrorHandler(
+          let exceptionsHandler: ExternalExceptionsHandler | null;
+          if (contextId && this.hasNonStaticFilters(wrapper)) {
+            // Those filters only exist for the request: build the handler
+            // for its context
+            await this.loadFiltersPerContext(wrapper, contextId);
+            exceptionsHandler = this.createCreationErrorHandler(
               instance,
               handler,
               moduleRef,
               wrapper,
+              contextId,
             );
+          } else {
+            if (creationErrorHandler === undefined) {
+              creationErrorHandler = this.createCreationErrorHandler(
+                instance,
+                handler,
+                moduleRef,
+                wrapper,
+              );
+            }
+            exceptionsHandler = creationErrorHandler;
           }
-          if (!creationErrorHandler) {
+          if (!exceptionsHandler) {
             throw err;
           }
           const host = new ExecutionContextHost(
@@ -305,7 +323,7 @@ export class ResolversExplorerService extends BaseExplorerService {
             handler,
           );
           host.setType('graphql');
-          return creationErrorHandler.next(err, host);
+          return exceptionsHandler.next(err, host);
         }
       };
       const wrappedCallback = this.withMappedArgs(resolverCallback, mapArgs);
@@ -424,14 +442,21 @@ export class ResolversExplorerService extends BaseExplorerService {
     // request (e.g., an HTTP POST) without ever calling "subscribe", so
     // without the guards (and other enhancers) of the handler. The events of
     // a subscription are resolved with the context passed to "subscribe":
-    // only resolve those of an operation whose "subscribe" completed.
-    const subscribedContexts = new WeakSet<object>();
+    // only resolve those of an operation whose "subscribe" completed, and only
+    // for the root field it completed for. graphql-js "subscribe()" calls
+    // "subscribe" for the first root field alone, but resolves every root
+    // field of the document for each event, and not every transport rejects
+    // a document with several of them (e.g., Mercurius over WebSocket).
+    const subscribedFields = new WeakMap<object, Set<string | number>>();
     const createTrackedSubscribeContext = () => {
       const subscribe = createSubscribeContext();
       return async (...args: unknown[]) => {
         const eventStream = await subscribe(...args);
-        if (isObjectLike(args[2])) {
-          subscribedContexts.add(args[2]);
+        const context = args[2];
+        if (isObjectLike(context)) {
+          const fields = subscribedFields.get(context) ?? new Set();
+          fields.add((args[3] as GraphQLResolveInfo | undefined)?.path?.key);
+          subscribedFields.set(context, fields);
         }
         return eventStream;
       };
@@ -439,8 +464,16 @@ export class ResolversExplorerService extends BaseExplorerService {
     const resolve = subscriptionOptions?.resolve;
     const resolveFunc =
       resolve &&
-      ((payload: unknown, args: unknown, context: unknown, info: unknown) => {
-        if (!isObjectLike(context) || !subscribedContexts.has(context)) {
+      ((
+        payload: unknown,
+        args: unknown,
+        context: unknown,
+        info: GraphQLResolveInfo,
+      ) => {
+        if (
+          !isObjectLike(context) ||
+          !subscribedFields.get(context)?.has(info?.path?.key)
+        ) {
           throw new GraphQLError(
             `"${resolverMetadata.name}" can only be resolved for the events of an active subscription.`,
             { extensions: { code: 'BAD_REQUEST' } },
@@ -514,6 +547,10 @@ export class ResolversExplorerService extends BaseExplorerService {
    * before the filter-wrapped callback exists. Mirrors the HTTP router
    * (`RouterExplorer#createRequestScopedHandler` in `@nestjs/core`).
    *
+   * The handler is built for the static context, unless the filters of the
+   * resolver are not all static: these are then only instantiated for a
+   * request, so the handler is built for the context of the request.
+   *
    * `ExternalContextCreator` does not expose its exception filter context, so
    * it is reached through a private field. Returns `null` (the error is then
    * rethrown as is) if that field is missing or has an unexpected shape.
@@ -523,6 +560,7 @@ export class ResolversExplorerService extends BaseExplorerService {
     handler: (...args: any[]) => any,
     moduleRef: Module,
     wrapper: InstanceWrapper,
+    contextId: ContextId = STATIC_CONTEXT,
   ): ExternalExceptionsHandler | null {
     const filtersContext: ExternalExceptionFilterContext | undefined =
       this.externalContextCreator['filtersContextCreator'];
@@ -533,12 +571,47 @@ export class ResolversExplorerService extends BaseExplorerService {
       instance,
       handler,
       moduleRef.token,
-      STATIC_CONTEXT,
+      contextId,
       wrapper.id,
     );
     return typeof exceptionsHandler?.next === 'function'
       ? exceptionsHandler
       : null;
+  }
+
+  /**
+   * Whether an exception filter bound to the provider (with `@UseFilters()`
+   * or as a request-scoped global filter) is request-scoped, transient, or
+   * depends on a request-scoped provider. In the static context, such a
+   * filter is a placeholder that is left out.
+   */
+  private hasNonStaticFilters(wrapper: InstanceWrapper): boolean {
+    return (wrapper.getEnhancersMetadata() ?? []).some(
+      (enhancer) =>
+        enhancer.subtype === 'filter' &&
+        (!enhancer.isDependencyTreeStatic() || enhancer.isTransient),
+    );
+  }
+
+  /**
+   * "loadPerContext()" loads the enhancers of a provider after the provider
+   * itself, so the filters of a request whose provider could not be
+   * instantiated may not exist yet. They are loaded one by one: a filter
+   * that cannot be instantiated either (e.g., a filter that depends on the
+   * provider that just failed) is then left out by the filter context.
+   */
+  private async loadFiltersPerContext(
+    wrapper: InstanceWrapper,
+    contextId: ContextId,
+  ) {
+    const filters = (wrapper.getEnhancersMetadata() ?? []).filter(
+      (enhancer) => enhancer.subtype === 'filter',
+    );
+    await Promise.allSettled(
+      filters.map((filter) =>
+        this.injector.loadInjectable(filter, filter.host, contextId, wrapper),
+      ),
+    );
   }
 
   private registerContextProvider<T = any>(request: T, contextId: ContextId) {
@@ -822,6 +895,51 @@ export class ResolversExplorerService extends BaseExplorerService {
           scopedEnhancer.metatype?.name ?? scopedEnhancer.name
         }" would not run for them. ` +
           `Decorate the "${className}" class with "@Resolver()" and register it in the "providers" of the module as "${className}", with "useClass: ${className}", or with "${className}" as the token.`,
+      );
+    }
+  }
+
+  /**
+   * A provider created with `useFactory` has no instance at startup when it is
+   * not static: Nest only calls its factory per request (or per consumer),
+   * and, unlike for a provider declared as a class, creates no placeholder
+   * from the prototype. That is the case when the provider is request or
+   * transient-scoped, when its factory injects a request-scoped provider and,
+   * for an entry provider (see `assertEnhancersCanRun()`), when a
+   * request-scoped global enhancer is registered. Its handlers could then not
+   * be bound, and the fields they resolve (and guard) would be missing or
+   * served by the default resolver. Fail at startup instead when the class
+   * the provider is registered under declares some.
+   */
+  private assertHandlersCanBeBound(
+    wrapper: InstanceWrapper,
+    moduleRef: Module,
+    predicate: Parameters<typeof extractMetadata>[3],
+  ) {
+    const { token } = wrapper;
+    if (
+      !wrapper.isFactory ||
+      // An alias ("useExisting") points to a provider checked on its own
+      wrapper.isAlias ||
+      !isFunction(token) ||
+      !token.prototype ||
+      // The factory of a static provider ran: it returned "null" or "undefined"
+      (wrapper.isDependencyTreeStatic() && !wrapper.isTransient)
+    ) {
+      return;
+    }
+    const { prototype } = token;
+    const methodName = this.metadataScanner
+      .getAllMethodNames(prototype)
+      .find((name) => extractMetadata(prototype, prototype, name, predicate));
+    if (methodName) {
+      throw new Error(
+        `The "${String(wrapper.name)}" provider of the "${
+          moduleRef.name
+        }" module declares GraphQL handlers (e.g., "${
+          token.name
+        }.${methodName}"), but it is created with "useFactory" and is not static: it is request or transient-scoped, depends on a request-scoped provider, or a request-scoped global enhancer applies to it. Nest does not create such a provider at startup, so its handlers could not be bound and would be left out. ` +
+          `Register the resolver as "${token.name}" or with "useClass: ${token.name}" instead of "useFactory".`,
       );
     }
   }

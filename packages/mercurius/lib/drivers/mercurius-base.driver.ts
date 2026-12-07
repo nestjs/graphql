@@ -1,8 +1,9 @@
 import { isFunction } from '@nestjs/common/utils/shared.utils.js';
 import { AbstractGraphQLDriver, GqlModuleOptions } from '@nestjs/graphql';
 import { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import { NoSchemaIntrospectionCustomRule, validate } from 'graphql';
 import { IncomingMessage, Server, ServerResponse } from 'http';
-import mercurius from 'mercurius';
+import { createAsyncIterator } from '../utils/async-iterator.util.js';
 
 /**
  * The behaviour shared by the Mercurius drivers: per-request context objects
@@ -24,8 +25,59 @@ export abstract class MercuriusBaseDriver<
 
   public async mergeDefaultOptions(options: T): Promise<T> {
     options = await super.mergeDefaultOptions(options);
+    // Before Mercurius registers its routes, under its own "prefix" option
+    this.rejectEmptyPathParams(this.instance, options.prefix, options.path);
     this.wrapContextResolver(options);
+    this.applyIntrospectionOption(options);
     return options;
+  }
+
+  /**
+   * Registered by the drivers once Mercurius is: it hands the subscriptions
+   * received over WebSocket to graphql-js without validating them, so the
+   * rule "applyIntrospectionOption" adds never sees them.
+   */
+  protected refuseSubscriptionIntrospection(app: FastifyInstance, options: T) {
+    if (this.isIntrospectionEnabled(options)) {
+      return;
+    }
+    app.graphql.addHook(
+      'preSubscriptionExecution',
+      async (schema, document) => {
+        const [error] = validate(schema, document, [
+          NoSchemaIntrospectionCustomRule,
+        ]);
+        if (error) {
+          throw error;
+        }
+      },
+    );
+  }
+
+  /**
+   * Mercurius has no "introspection" option: introspection is refused
+   * through a validation rule, added to the "validationRules" when the option
+   * is `false`.
+   */
+  private applyIntrospectionOption(options: Record<string, any>) {
+    if (this.isIntrospectionEnabled(options)) {
+      return;
+    }
+    const { validationRules } = options;
+    options.validationRules = isFunction(validationRules)
+      ? (...args: unknown[]) => [
+          ...(validationRules(...args) || []),
+          NoSchemaIntrospectionCustomRule,
+        ]
+      : [...(validationRules || []), NoSchemaIntrospectionCustomRule];
+  }
+
+  /**
+   * Unlike Apollo Server, Mercurius serves introspection in production too,
+   * so only an explicit `false` disables it.
+   */
+  private isIntrospectionEnabled(options: Record<string, any>): boolean {
+    return options.introspection !== false;
   }
 
   public subscriptionWithFilter(
@@ -37,11 +89,24 @@ export abstract class MercuriusBaseDriver<
     ) => boolean | Promise<boolean>,
     createSubscribeContext: Function,
   ) {
-    return mercurius.withFilter(
-      createSubscribeContext(),
-      (payload: any, variables: any, context: any) =>
-        filterFn.call(instanceRef, payload, variables, context),
-    ) as any;
+    // Not "mercurius.withFilter()": the async generator it returns cannot be
+    // closed while it waits for an event that passes the filter, so the
+    // source of a subscription the client has left would stay open
+    const subscribe = createSubscribeContext();
+    return async (root: any, variables: any, context: any, info: any) => {
+      const source = await subscribe(root, variables, context, info);
+      if (!isFunction(source?.[Symbol.asyncIterator])) {
+        // Not an event stream: graphql-js refuses it, as it does for a
+        // subscription without a filter
+        return source;
+      }
+      return createAsyncIterator(
+        source,
+        (payload: any) =>
+          filterFn.call(instanceRef, payload, variables, context),
+        (err) => context.app.log.error(err),
+      );
+    };
   }
 
   private wrapContextResolver(

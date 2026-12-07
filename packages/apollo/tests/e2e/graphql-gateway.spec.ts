@@ -117,6 +117,32 @@ describe('GraphQL Gateway', () => {
       });
   }, 15000);
 
+  it(`should not run a mutation sent over GET with an empty operation name`, async () => {
+    // Apollo Server resolves no operation for an empty `operationName`, so
+    // it cannot refuse the mutation over GET, while the gateway would take
+    // it for an absent one and run the document's only operation.
+    await request(gatewayApp.getHttpServer())
+      .get('/graphql')
+      .query({
+        operationName: '',
+        query: 'mutation { publishPost(id: "1", publishDate: 500) { id } }',
+      })
+      .set('apollo-require-preflight', 'true')
+      .expect(400)
+      .expect((res) => {
+        expect(res.body.data).toBeUndefined();
+        expect(res.body.errors?.[0]?.message).toBe(
+          'Unknown operation named "".',
+        );
+      });
+    await request(gatewayApp.getHttpServer())
+      .post('/graphql')
+      .send({ query: '{ getPosts { id publishDate } }' })
+      .expect((res) => {
+        expect(res.body.data.getPosts).toEqual([{ id: '1', publishDate: 0 }]);
+      });
+  });
+
   it(`should return complete options`, () => {
     const graphql = gatewayApp.get(GraphQLModule);
 

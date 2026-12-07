@@ -7,12 +7,7 @@ import {
   GraphQLInterfaceType,
   GraphQLObjectType,
 } from 'graphql';
-import {
-  getUseFieldMiddleware,
-  hasOwnUseFieldMiddleware,
-} from '../../decorators/use-field-middleware.decorator.js';
 import { BuildSchemaOptions } from '../../interfaces/index.js';
-import { FieldMiddleware } from '../../interfaces/field-middleware.interface.js';
 import { decorateFieldResolverWithMiddleware } from '../../utils/decorate-field-resolver.util.js';
 import { PropertyMetadata } from '../metadata/index.js';
 import { InterfaceMetadata } from '../metadata/interface.metadata.js';
@@ -20,6 +15,7 @@ import { cloneDefaultValue } from '../helpers/clone-default-value.helper.js';
 import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { getTypeFieldMiddleware } from '../utils/get-type-field-middleware.util.js';
 
 @Injectable()
 export class TypeFieldsAccessor {
@@ -87,10 +83,11 @@ export class TypeFieldsAccessor {
   }
 
   /**
-   * Returns the fields that `host` inherits from its parent type. A member
-   * that `host` decorates with `@UseFieldMiddleware()`, without declaring it
-   * again with `@Field()`, gets a resolver built for `host`, so that the
-   * middleware it adds runs as well.
+   * Returns the fields that `host` inherits from its parent type. A property
+   * field gets a resolver built for `host`, so that the middleware that `host`,
+   * or an interface it implements, adds to the member with
+   * `@UseFieldMiddleware()` (without declaring it again with `@Field()`) runs
+   * as well.
    */
   extractInheritedFields(
     parent: GraphQLInterfaceType | GraphQLObjectType,
@@ -101,7 +98,7 @@ export class TypeFieldsAccessor {
 
     for (const key in fieldsConfig) {
       const field = this.resolverProperties.get(fieldsConfig[key].resolve);
-      if (field && hasOwnUseFieldMiddleware(host.prototype, field.name)) {
+      if (field) {
         fieldsConfig[key].resolve = this.createFieldResolver(
           field,
           options,
@@ -118,17 +115,36 @@ export class TypeFieldsAccessor {
    * that the declaration closest to the type comes last and wins. Interfaces
    * that the parent type already implements are skipped: their fields are
    * inherited with the parent's, which may declare them again.
+   *
+   * The fields that an interface inherits from the parent types of its class
+   * (e.g. an object type it extends) come first, for the fields that neither
+   * the type, its parent type nor the interfaces declare. `isSchemaType`
+   * tells which parent classes are types of the schema being generated.
    */
   getInterfaceProperties(
     metadata: ObjectTypeMetadata | InterfaceMetadata,
-    parent?: GraphQLInterfaceType | GraphQLObjectType,
+    parent: GraphQLInterfaceType | GraphQLObjectType | undefined,
+    isSchemaType: (target: Function) => boolean,
   ): PropertyMetadata[] {
     const inheritedInterfaces = new Set(
       (parent?.getInterfaces() ?? []).map(({ name }) => name),
     );
-    return this.getRecursiveInterfaces(metadata)
-      .filter(({ name }) => !inheritedInterfaces.has(name))
-      .flatMap(({ properties }) => properties ?? []);
+    const interfaces = this.getRecursiveInterfaces(metadata).filter(
+      ({ name }) => !inheritedInterfaces.has(name),
+    );
+    const properties = interfaces.flatMap(({ properties }) => properties ?? []);
+    const declaredFields = new Set([
+      ...Object.keys(parent?.getFields() ?? {}),
+      ...properties
+        .concat(metadata.properties ?? [])
+        .map(({ schemaName }) => schemaName),
+    ]);
+    const inheritedProperties = interfaces
+      .flatMap(({ target }) =>
+        this.getParentTypeProperties(target, isSchemaType),
+      )
+      .filter(({ schemaName }) => !declaredFields.has(schemaName));
+    return inheritedProperties.concat(properties);
   }
 
   /**
@@ -151,7 +167,7 @@ export class TypeFieldsAccessor {
     };
     const middlewareFunctions = (options.fieldMiddleware || []).concat(
       field.middleware || [],
-      this.getUseFieldMiddleware(field, host),
+      getTypeFieldMiddleware(field, host),
     );
     const rootResolveFnFactory = (root: TSource) => () =>
       rootFieldResolver(root);
@@ -170,23 +186,27 @@ export class TypeFieldsAccessor {
     return resolve;
   }
 
-  private getUseFieldMiddleware(
-    field: PropertyMetadata,
-    host: Function,
-  ): FieldMiddleware[] {
-    // The list of a subclass extends the list of the class it inherits the
-    // member from (see `@UseFieldMiddleware()`).
-    if (
-      !field.target ||
-      host === field.target ||
-      host.prototype instanceof field.target
+  /**
+   * Returns the properties declared by the parent types of a class, the most
+   * distant first. The lookup stops at the first parent class that is not a
+   * type of the schema, as the parent lookup of the type factories does.
+   */
+  private getParentTypeProperties(
+    target: Function,
+    isSchemaType: (target: Function) => boolean,
+  ): PropertyMetadata[] {
+    const properties: PropertyMetadata[] = [];
+    for (
+      let parent = Object.getPrototypeOf(target);
+      parent?.prototype && isSchemaType(parent);
+      parent = Object.getPrototypeOf(parent)
     ) {
-      return getUseFieldMiddleware(host.prototype, field.name);
+      const parentMetadata =
+        TypeMetadataStorage.getObjectTypeMetadataByTarget(parent) ??
+        TypeMetadataStorage.getInterfaceMetadataByTarget(parent);
+      properties.unshift(...(parentMetadata?.properties ?? []));
     }
-    // The field is declared by an interface that `host` implements.
-    return getUseFieldMiddleware(field.target.prototype, field.name).concat(
-      getUseFieldMiddleware(host.prototype, field.name),
-    );
+    return properties;
   }
 
   private getRecursiveInterfaces(

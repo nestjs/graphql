@@ -51,6 +51,16 @@ describe('GraphQL (global prefix)', () => {
         });
     });
 
+    it('should serve GraphiQL with global prefix url', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/graphql')
+        .set('Accept', 'text/html')
+        .expect(200);
+
+      expect(response.text).toContain("url: '/api/v1/graphql'");
+      expect(response.text).toContain("subscriptionUrl: '/api/v1/graphql'");
+    });
+
     afterEach(async () => {
       await app.close();
     });

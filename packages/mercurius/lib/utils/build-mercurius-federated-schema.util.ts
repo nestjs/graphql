@@ -19,6 +19,13 @@ export function buildMercuriusFederatedSchema({
     { typeDefs, resolvers },
   ]);
 
+  // The type definitions don't change afterwards, so the SDL is printed once
+  // instead of every time the `_service` field is resolved
+  const sdl = printSubgraphSdl(typeDefs)
+    .replace('type Query {', 'type Query @extends {')
+    .replace('type Mutation {', 'type Mutation @extends {')
+    .replace('type Subscription {', 'type Subscription @extends {');
+
   const subscriptionResolvers = resolvers.Subscription;
   executableSchema = transformSchema(executableSchema, (type) => {
     if (isObjectType(type)) {
@@ -32,12 +39,7 @@ export function buildMercuriusFederatedSchema({
         } else if (key === '_service') {
           // Workaround for https://github.com/mercurius-js/mercurius/issues/273
           value.resolve = function resolve() {
-            return {
-              sdl: printSubgraphSdl(typeDefs)
-                .replace('type Query {', 'type Query @extends {')
-                .replace('type Mutation {', 'type Mutation @extends {')
-                .replace('type Subscription {', 'type Subscription @extends {'),
-            };
+            return { sdl };
           };
         }
       }

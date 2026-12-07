@@ -26,8 +26,12 @@ export function UseFieldMiddleware(
   ...middleware: FieldMiddleware[]
 ): PropertyDecorator & MethodDecorator {
   return (target: object, propertyKey: string | symbol) => {
+    // Only the list of this very class is stored. The inherited one is added
+    // when the list is read (see "getUseFieldMiddleware()"), as a parent class
+    // may still receive middleware after its subclasses are decorated.
     const existing: FieldMiddleware[] =
-      Reflect.getMetadata(FIELD_MIDDLEWARE_METADATA, target, propertyKey) ?? [];
+      Reflect.getOwnMetadata(FIELD_MIDDLEWARE_METADATA, target, propertyKey) ??
+      [];
     Reflect.defineMetadata(
       FIELD_MIDDLEWARE_METADATA,
       [...existing, ...middleware],
@@ -38,18 +42,34 @@ export function UseFieldMiddleware(
 }
 
 /**
- * Returns the middleware applied with `@UseFieldMiddleware()` to the given member.
+ * Returns the middleware applied with `@UseFieldMiddleware()` to the given
+ * member: the middleware of the parent classes first, then the class's own.
+ *
+ * The lists are combined on every call, rather than once when a subclass is
+ * decorated, because the list of a parent class can change afterwards: a mapped
+ * type (`PickType()`, etc.) receives the middleware of a field declared by the
+ * CLI plugin only when the plugin metadata is loaded.
  */
 export function getUseFieldMiddleware(
   target: object | undefined,
   propertyKey: string | symbol,
 ): FieldMiddleware[] {
-  if (!target) {
-    return [];
+  const middleware: FieldMiddleware[] = [];
+  for (
+    let current = target;
+    current;
+    current = Object.getPrototypeOf(current)
+  ) {
+    const own: FieldMiddleware[] | undefined = Reflect.getOwnMetadata(
+      FIELD_MIDDLEWARE_METADATA,
+      current,
+      propertyKey,
+    );
+    if (own) {
+      middleware.unshift(...own);
+    }
   }
-  return (
-    Reflect.getMetadata(FIELD_MIDDLEWARE_METADATA, target, propertyKey) ?? []
-  );
+  return middleware;
 }
 
 /**

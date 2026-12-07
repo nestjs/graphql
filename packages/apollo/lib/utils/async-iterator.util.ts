@@ -42,7 +42,10 @@ export const createAsyncIterator = async <T = any>(
 
                 inner();
                 return;
-              });
+              })
+              // "inner" is re-entered outside of the promise executor, so a
+              // "next" that throws has to be passed on to the consumer here
+              .catch(reject);
           })
           .catch(reject);
       };

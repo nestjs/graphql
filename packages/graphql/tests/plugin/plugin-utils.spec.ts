@@ -2,6 +2,19 @@ import { replaceImportPath } from '../../lib/plugin/utils/plugin-utils.js';
 
 describe('plugin-utils', () => {
   describe('replaceImportPath', () => {
+    it('should leave a local type with "import" in its name untouched', () => {
+      const actual = replaceImportPath(
+        'ReimportMode',
+        '/root/project/src/post.model.ts',
+        { readonly: false },
+      );
+
+      expect(actual).toStrictEqual({
+        typeReference: 'ReimportMode',
+        importPath: null,
+      });
+    });
+
     describe('when "readonly" is false', () => {
       it('should replace path to relative', () => {
         const actual = replaceImportPath(

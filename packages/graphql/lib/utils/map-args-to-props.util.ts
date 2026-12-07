@@ -1,5 +1,6 @@
 import { isUndefined } from '@nestjs/common/utils/shared.utils.js';
 import { ARGS_TYPE_METADATA } from '../graphql.constants.js';
+import { getBoundArgs } from '../schema-builder/helpers/get-bound-args.helper.js';
 import { mergeInheritedFields } from '../schema-builder/helpers/merge-inherited-fields.helper.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
@@ -121,28 +122,44 @@ function getMappedProps(classRef: Function): MappedProp[] {
  * The result is always a fresh object: reading the renamed fields from the
  * original `value` keeps chained renames (a property whose schema name is
  * another property's class name) from overwriting each other.
+ *
+ * With `keepSchemaNames`, the schema-named keys are kept next to the property
+ * names, except for those that are a property name themselves: a property
+ * only ever holds the value of its own field, and is left unset when that
+ * field was omitted.
  */
 export function mapArgsToProps(
   value: any,
   classRef: Function,
   keepSchemaNames = false,
 ): any {
-  const mappedProps = getMappedProps(classRef);
+  return mapToProps(value, getMappedProps(classRef), keepSchemaNames);
+}
+
+function mapToProps(
+  value: any,
+  mappedProps: MappedProp[],
+  keepSchemaNames: boolean,
+): any {
   if (!mappedProps.length || !value || typeof value !== 'object') {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => mapArgsToProps(item, classRef, keepSchemaNames));
+    return value.map((item) => mapToProps(item, mappedProps, keepSchemaNames));
   }
   const renamed = new Set(
     mappedProps
       .filter(({ schemaName, name }) => schemaName !== name)
       .map(({ schemaName }) => schemaName),
   );
+  const propertyNames = new Set(mappedProps.map(({ name }) => name));
   const mapped: Record<string, any> = {};
 
   for (const key of Object.keys(value)) {
-    if (keepSchemaNames || !renamed.has(key)) {
+    // A schema name that is also a property name is never kept: it would hand
+    // the value of the field exposed under that name to whoever reads the
+    // property, whenever the property's own field is omitted.
+    if (!renamed.has(key) || (keepSchemaNames && !propertyNames.has(key))) {
       mapped[key] = value[key];
     }
   }
@@ -194,52 +211,60 @@ export function createArgsMapper(
     /**
      * Keep the schema-named keys next to the property names (e.g., for
      * subscription "filter" and "resolve" callbacks written against the
-     * schema names before they received mapped arguments).
+     * schema names before they received mapped arguments). A schema name
+     * that is also the property name of another field is not kept, so that
+     * the property reads the same value the handler receives.
      */
     keepSchemaNames?: boolean;
   } = {},
 ): ((args: any) => any) | null {
   const { keepSchemaNames = false } = options;
-  const argsTypes: ArgsTypeMetadata[] = Reflect.getMetadata(
-    ARGS_TYPE_METADATA,
-    target,
-    methodName,
+  // As in the schema, the `@Args()` an override inherits stay bound, and they
+  // reflect the parameter types of the method that declares them
+  const argsTypes = getBoundArgs(target, methodName, (declaredOn) =>
+    (
+      (Reflect.getOwnMetadata(ARGS_TYPE_METADATA, declaredOn, methodName) ??
+        []) as ArgsTypeMetadata[]
+    ).map((argsType) => ({ ...argsType, declaredOn })),
   );
-  if (!argsTypes?.length) {
+  if (!argsTypes.length) {
     return null;
   }
   let entries: ArgsMapperEntry[] | undefined;
+  let wholeObjectProps: MappedProp[] | undefined;
 
   return (args: any) => {
     if (!entries) {
       entries = argsTypes
         .map((argsType) => ({
           property: argsType.property,
-          classRef: resolveArgClass(argsType, target, methodName),
+          classRef: resolveArgClass(argsType, argsType.declaredOn, methodName),
         }))
         .filter(
           ({ classRef }) => classRef && hasRenamedProps(classRef),
         ) as ArgsMapperEntry[];
 
-      // Named arguments read from the incoming, schema-keyed object, so they
-      // have to be mapped before a whole-object `@Args()` renames their keys.
-      entries.sort((a, b) => Number(!a.property) - Number(!b.property));
+      // The classes of all whole-object `@Args()` parameters are mapped in a
+      // single pass, as if they were one class.
+      wholeObjectProps = entries
+        .filter(({ property }) => !property)
+        .flatMap(({ classRef }) => getMappedProps(classRef));
     }
     if (!entries.length || !args || typeof args !== 'object') {
       return args;
     }
-    let result = args;
+    // Every parameter reads from the incoming, schema-keyed object, never from
+    // what another parameter has mapped: a property name of one class can be
+    // the schema name of a renamed field of another, and an argument declared
+    // by several parameters must not have its renames applied more than once.
+    let result = mapToProps(args, wholeObjectProps, keepSchemaNames);
 
     for (const { property, classRef } of entries) {
-      if (!property) {
-        result = mapArgsToProps(result, classRef, keepSchemaNames);
-        continue;
-      }
-      if (!Object.prototype.hasOwnProperty.call(result, property)) {
+      if (!property || !Object.prototype.hasOwnProperty.call(args, property)) {
         continue;
       }
       const mappedValue = mapArgsToProps(
-        result[property],
+        args[property],
         classRef,
         keepSchemaNames,
       );

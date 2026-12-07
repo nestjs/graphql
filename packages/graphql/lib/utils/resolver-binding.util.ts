@@ -1,5 +1,5 @@
 import { IResolvers } from '@graphql-tools/utils';
-import { Logger } from '@nestjs/common';
+import { Logger, Type } from '@nestjs/common';
 import {
   GraphQLError,
   GraphQLFieldResolver,
@@ -8,14 +8,19 @@ import {
   isInterfaceType,
   isObjectType,
 } from 'graphql';
-import { getUseFieldMiddleware } from '../decorators/use-field-middleware.decorator.js';
-import { FIELD_RESOLVER_COMPOSITION_METADATA } from '../graphql.constants.js';
+import {
+  FIELD_RESOLVER_COMPOSITION_METADATA,
+  RESOLVER_REFERENCE_KEY,
+} from '../graphql.constants.js';
 import { FieldMiddleware } from '../interfaces/index.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { ObjectTypeMetadata } from '../schema-builder/metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../schema-builder/utils/get-interfaces-array.util.js';
+import { getTypeFieldMiddleware } from '../schema-builder/utils/get-type-field-middleware.util.js';
+import { getTypeTarget } from '../schema-builder/utils/type-target.util.js';
 import { decorateFieldResolverWithMiddleware } from './decorate-field-resolver.util.js';
+import { createResolverHostLookup } from './resolver-host-lookup.util.js';
 
 /**
  * Metadata that a field resolver decorated with field middleware can carry
@@ -51,6 +56,11 @@ export interface FieldResolverBinderOptions {
    * The global field middleware ("buildSchemaOptions.fieldMiddleware").
    */
   globalMiddleware: FieldMiddleware[];
+  /**
+   * The "resolvers" option. Unlike the discovered field resolvers, the
+   * resolvers passed through it do not run the global middleware.
+   */
+  optionResolvers?: IResolvers | IResolvers[];
 }
 
 /**
@@ -63,34 +73,16 @@ export function createFieldResolverBinder({
   resolvers,
   getType,
   globalMiddleware,
+  optionResolvers,
 }: FieldResolverBinderOptions) {
+  const optionResolverMaps = [optionResolvers].flat().filter(Boolean);
   const getExecutableResolve = getFieldResolvers(executableSchema);
-  const metadataByName = getTypeMetadataByName();
   const resolverOnlyFields = getResolverOnlyFields();
   const isResolverOnlyField = (field: PropertyMetadata) =>
     resolverOnlyFields.typeFns.has(field.typeFn);
 
-  /**
-   * The supertypes of a type are the interfaces it implements and the
-   * (object or interface) type its class extends
-   */
-  const getSupertypes = (typeName: string): string[] => {
-    const type = getType(typeName);
-    if (!isObjectType(type) && !isInterfaceType(type)) {
-      return [];
-    }
-    const supertypes = type.getInterfaces().map(({ name }) => name);
-    const parentMetadata = getParentTypeMetadata(
-      metadataByName.get(typeName),
-      ({ name }) => !!getType(name),
-    );
-    if (parentMetadata) {
-      supertypes.push(parentMetadata.name);
-    }
-    return supertypes;
-  };
   const findResolverHost = createResolverHostLookup(
-    getSupertypes,
+    createSupertypesLookup(getType),
     (typeName, fieldName) =>
       hasOwnResolver(resolvers, typeName, fieldName) &&
       !!getExecutableResolve(typeName, fieldName),
@@ -108,27 +100,50 @@ export function createFieldResolverBinder({
      * - or else, for a field that only a field resolver declares (the model
      *   has no such field), a resolver that throws: such a field must not
      *   fall back to the parent's property (fail closed).
+     *
+     * A resolver of the "resolvers" option and the one returned by "fallback"
+     * run no field middleware of their own, so they are wrapped with the
+     * global middleware and the model's, like the resolver generated for the
+     * field, which they replace.
      */
     getFieldResolver(
       typeName: string,
       fieldName: string,
       fallback?: () => FieldResolver | undefined,
     ): FieldResolver | undefined {
-      const metadata = metadataByName.get(typeName);
+      const metadata = getTypeMetadata(getType(typeName));
+      const modelMiddleware = metadata
+        ? getModelFieldMiddleware(metadata, fieldName, isResolverOnlyField)
+        : [];
       const hostName = findResolverHost(typeName, fieldName);
       if (hostName) {
-        return withModelFieldMiddleware(
-          getExecutableResolve(hostName, fieldName),
-          getRawResolver(resolvers, hostName, fieldName),
-          metadata
-            ? getModelFieldMiddleware(metadata, fieldName, isResolverOnlyField)
-            : [],
-          globalMiddleware,
-        );
+        const resolve = getExecutableResolve(hostName, fieldName);
+        const rawResolver = getRawResolver(resolvers, hostName, fieldName);
+        // A discovered resolver that "transformResolvers" wrapped carries no
+        // composition metadata either, hence the comparison by identity
+        const isOptionResolver =
+          rawResolver !== undefined &&
+          optionResolverMaps.some(
+            (map) => getRawResolver(map, hostName, fieldName) === rawResolver,
+          );
+        return isOptionResolver
+          ? withFieldMiddleware(resolve, [
+              ...globalMiddleware,
+              ...modelMiddleware,
+            ])
+          : withModelFieldMiddleware(
+              resolve,
+              rawResolver,
+              modelMiddleware,
+              globalMiddleware,
+            );
       }
       const fallbackResolve = fallback?.();
       if (fallbackResolve) {
-        return fallbackResolve;
+        return withFieldMiddleware(fallbackResolve, [
+          ...globalMiddleware,
+          ...modelMiddleware,
+        ]);
       }
       const fieldMetadata =
         metadata &&
@@ -154,6 +169,64 @@ export function createFieldResolverBinder({
       }
     },
   };
+}
+
+/**
+ * Returns a function that lists the supertypes of a type of a code-first
+ * schema: the interfaces it implements and the (object or interface) type
+ * its class extends.
+ */
+export function createSupertypesLookup(
+  getType: (typeName: string) => GraphQLNamedType | undefined,
+) {
+  return (typeName: string): string[] => {
+    const type = getType(typeName);
+    if (!isObjectType(type) && !isInterfaceType(type)) {
+      return [];
+    }
+    const supertypes = type.getInterfaces().map(({ name }) => name);
+    // A concrete parent class must be the class behind the schema's type of
+    // that name. An abstract one generates no type: its resolvers are
+    // registered under its name, so it is accepted by name.
+    const parentMetadata = getParentTypeMetadata(
+      getTypeMetadata(type),
+      ({ name, target, isAbstract }) =>
+        isAbstract ? !!getType(name) : getTypeTarget(getType(name)) === target,
+    );
+    if (parentMetadata) {
+      supertypes.push(parentMetadata.name);
+    }
+    return supertypes;
+  };
+}
+
+/**
+ * Returns the reference resolvers ("__resolveReference") that object types
+ * which declare none inherit, by type name: the one of their most specific
+ * supertype, looked up the same way as the field resolvers they inherit.
+ * Without it, "@apollo/subgraph" would hand the representation sent by the
+ * client to those field resolvers, without running the reference resolver
+ * (and its guards).
+ */
+export function getInheritedReferenceResolvers(
+  resolvers: IResolvers,
+  objectTypeNames: Iterable<string>,
+  getSupertypes: (typeName: string) => string[],
+): Record<string, unknown> {
+  const findResolverHost = createResolverHostLookup(
+    getSupertypes,
+    (typeName, key) => hasOwnResolver(resolvers, typeName, key),
+  );
+  const inherited: Record<string, unknown> = {};
+  for (const typeName of objectTypeNames) {
+    const hostName = findResolverHost(typeName, RESOLVER_REFERENCE_KEY);
+    if (hostName && hostName !== typeName) {
+      inherited[typeName] = (resolvers[hostName] as Record<string, unknown>)[
+        RESOLVER_REFERENCE_KEY
+      ];
+    }
+  }
+  return inherited;
 }
 
 /**
@@ -190,49 +263,6 @@ export function inheritResolversFromInterfaces(
         }
       });
     });
-}
-
-/**
- * Returns a function that finds the type whose resolver of a field is bound
- * to a type: the type itself if it has one or else, among its supertypes
- * that have one, the most specific. Among unrelated supertypes, the parent
- * class wins over interfaces, and the interface listed last wins over the others.
- */
-function createResolverHostLookup(
-  getSupertypes: (typeName: string) => string[],
-  hasResolver: HasResolverFn,
-) {
-  const ancestorsByType = new Map<string, string[]>();
-  const getAncestors = (typeName: string): string[] => {
-    if (!ancestorsByType.has(typeName)) {
-      const ancestors: string[] = [];
-      const queue = [typeName];
-      while (queue.length > 0) {
-        for (const supertype of getSupertypes(queue.shift())) {
-          if (supertype !== typeName && !ancestors.includes(supertype)) {
-            ancestors.push(supertype);
-            queue.push(supertype);
-          }
-        }
-      }
-      ancestorsByType.set(typeName, ancestors);
-    }
-    return ancestorsByType.get(typeName);
-  };
-
-  return (typeName: string, fieldName: string): string | undefined => {
-    if (hasResolver(typeName, fieldName)) {
-      return typeName;
-    }
-    const candidates = getAncestors(typeName).filter((ancestor) =>
-      hasResolver(ancestor, fieldName),
-    );
-    const mostSpecific = candidates.filter(
-      (candidate) =>
-        !candidates.some((other) => getAncestors(other).includes(candidate)),
-    );
-    return mostSpecific[mostSpecific.length - 1];
-  };
 }
 
 function hasOwnResolver(
@@ -329,6 +359,24 @@ function withModelFieldMiddleware(
   );
 }
 
+/**
+ * Wraps a resolver that runs no field middleware with the given middleware.
+ */
+function withFieldMiddleware(
+  resolve: FieldResolver,
+  middleware: FieldMiddleware[],
+): FieldResolver {
+  if (middleware.length === 0) {
+    return resolve;
+  }
+  return decorateFieldResolverWithMiddleware(
+    (...args) =>
+      () =>
+        resolve(...args),
+    middleware,
+  );
+}
+
 function createUnboundFieldResolver(
   typeName: string,
   fieldName: string,
@@ -340,18 +388,22 @@ function createUnboundFieldResolver(
   };
 }
 
-function getTypeMetadataByName(): Map<string, ObjectTypeMetadata> {
-  const metadataByName = new Map<string, ObjectTypeMetadata>();
-  const metadata = [
-    ...TypeMetadataStorage.getObjectTypesMetadata(),
-    ...TypeMetadataStorage.getInterfacesMetadata(),
-  ];
-  for (const item of metadata) {
-    if (!item.isAbstract && !metadataByName.has(item.name)) {
-      metadataByName.set(item.name, item);
-    }
+/**
+ * Returns the metadata of the class that a type of the code-first schema was
+ * generated from. The name of the type is no key for it: "TypeMetadataStorage"
+ * is global, and another class (e.g., of another endpoint) can declare a type
+ * of the same name.
+ */
+function getTypeMetadata(
+  type: GraphQLNamedType | undefined,
+): ObjectTypeMetadata | undefined {
+  const target = getTypeTarget(type) as Type<unknown> | undefined;
+  if (!target) {
+    return undefined;
   }
-  return metadataByName;
+  return isInterfaceType(type)
+    ? TypeMetadataStorage.getInterfaceMetadataByTarget(target)
+    : TypeMetadataStorage.getObjectTypeMetadataByTarget(target);
 }
 
 /**
@@ -453,7 +505,7 @@ function getModelFieldMiddleware(
   );
   return field
     ? (field.middleware ?? []).concat(
-        getUseFieldMiddleware(field.target?.prototype, field.name),
+        getTypeFieldMiddleware(field, metadata.target),
       )
     : [];
 }

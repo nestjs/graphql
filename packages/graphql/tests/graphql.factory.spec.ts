@@ -95,6 +95,25 @@ describe('GraphQLFactory', () => {
       expect(schema).toBeInstanceOf(GraphQLSchema);
     });
 
+    it('should keep the first line of a "typeDefs" element that follows a trailing comment', async () => {
+      resolverExplorer.explore.mockReturnValueOnce([]);
+      scalarExplorer.explore.mockReturnValueOnce([]);
+
+      // SDL unique to this test: graphql-tag caches documents by their text
+      // with commas and whitespace collapsed
+      const schema = await graphqlFactory.generateSchema({
+        typeDefs: [
+          'type Query { trailingCommentEcho: String }\n# no line break',
+          'extend type Query { trailingCommentPing: String }',
+        ],
+      });
+
+      expect(Object.keys(schema.getQueryType()!.getFields())).toEqual([
+        'trailingCommentEcho',
+        'trailingCommentPing',
+      ]);
+    });
+
     it('should merge the "resolvers" option field by field', async () => {
       resolverExplorer.explore.mockReturnValueOnce({
         Query: { user: () => ({ name: 'alice' }) },
@@ -342,6 +361,28 @@ describe('GraphQLFactory', () => {
       );
 
       expect(readFileSync(path, 'utf8')).toContain('A recipe');
+    });
+
+    it('should keep the first line of a "typeDefs" element that follows a trailing comment', async () => {
+      const factory = new GraphQLFactory(
+        resolverExplorer as any,
+        scalarExplorer as any,
+        new GraphQLAstExplorer(),
+        undefined as any,
+      );
+      const path = join(outputDir, 'graphql.ts');
+
+      await factory.generateDefinitions(
+        [
+          'type TrailingCommentRecipe { id: ID! }\n# no line break',
+          'type TrailingCommentChef { id: ID! }',
+        ],
+        { definitions: { path } },
+      );
+
+      expect(readFileSync(path, 'utf8')).toContain(
+        'interface TrailingCommentChef',
+      );
     });
   });
 });

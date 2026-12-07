@@ -49,6 +49,7 @@ export class RootTypeFactory {
     objectTypeName: string,
   ): GraphQLFieldConfigMap<T, U> {
     const fieldConfigMap: GraphQLFieldConfigMap<T, U> = {};
+    const declaringClassByKey = new Map<string, Function>();
 
     handlers
       .filter(
@@ -72,6 +73,14 @@ export class RootTypeFactory {
         if (fieldConfigMap[key] && options.noDuplicatedFields) {
           throw new MultipleFieldsWithSameNameError(key, objectTypeName);
         }
+        // As at run time, the most derived declaration of a field wins,
+        // whatever the order the handlers were registered in.
+        const declaringClass = handler.declaredOn ?? handler.target;
+        const keptClass = declaringClassByKey.get(key);
+        if (keptClass && declaringClass.isPrototypeOf(keptClass)) {
+          return;
+        }
+        declaringClassByKey.set(key, declaringClass);
 
         fieldConfigMap[key] = {
           type,

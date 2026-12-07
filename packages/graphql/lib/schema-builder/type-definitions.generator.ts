@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { GraphQLSchema } from 'graphql';
 import { BuildSchemaOptions } from '../interfaces/index.js';
 import {
   ClassMetadata,
@@ -62,6 +63,14 @@ export class TypeDefinitionsGenerator {
       this.generateObjectTypeDefs(options);
       this.generateInputTypeDefs(options);
     }
+  }
+
+  /**
+   * Records which of the generated object types are part of the schema built
+   * from them, for the "resolveType" functions of its interfaces.
+   */
+  bindSchema(schema: GraphQLSchema) {
+    this.typeDefinitionsStorage.getGeneratedObjectTypes().bindSchema(schema);
   }
 
   private generateInputTypeDefs(

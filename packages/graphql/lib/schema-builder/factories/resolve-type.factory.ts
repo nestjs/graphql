@@ -13,14 +13,16 @@ export class ResolveTypeFactory {
   public getResolveTypeFunction<TSource = any, TContext = any>(
     resolveType: ResolveTypeFn<TSource, TContext>,
   ): GraphQLTypeResolver<TSource, TContext> {
+    // The types of the schema being generated, which stay readable at run time
+    // after the storage is cleared to generate another schema.
+    const generatedObjectTypes =
+      this.typeDefinitionsStorage.getGeneratedObjectTypes();
     return (...args) => {
       const typeToString = (resolvedType: Function | string) => {
         if (isString(resolvedType)) {
           return resolvedType;
         }
-        const typeDef =
-          this.typeDefinitionsStorage.getObjectTypeByTarget(resolvedType);
-        return typeDef?.type?.name;
+        return generatedObjectTypes.getName(resolvedType);
       };
 
       const resolvedTypeOrPromise = resolveType(...args);

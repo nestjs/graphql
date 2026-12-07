@@ -43,8 +43,47 @@ export class ApolloGatewayDriver extends ApolloBaseDriver<ApolloGatewayDriverCon
       ...serverOpts,
       gateway: transformSchema
         ? this.wrapGatewayWithSchemaTransform(gateway, transformSchema)
-        : gateway,
+        : this.wrapGatewayExecutor(gateway),
     });
+  }
+
+  private wrapGatewayExecutor(gateway: any): any {
+    return {
+      load: async (loadOptions: any) => {
+        const result = await gateway.load(loadOptions);
+        return {
+          ...result,
+          executor: async (requestContext: any) =>
+            requestContext.operation
+              ? result.executor(requestContext)
+              : this.unresolvedOperationResult(requestContext.request),
+        };
+      },
+      onSchemaLoadOrUpdate: (callback: (ctx: any) => void) =>
+        gateway.onSchemaLoadOrUpdate(callback),
+      stop: () => gateway.stop(),
+    };
+  }
+
+  /**
+   * The result for a request Apollo Server resolved no operation for. The
+   * gateway must not be left to report that itself: it resolves the
+   * operation on its own and reads an empty `operationName` as an absent one,
+   * so it would still execute the document's only operation, without the
+   * checks Apollo Server applies to a resolved one (e.g. no mutations over
+   * GET) or the ones of "checkOperationWithRequestSchema". The messages are
+   * graphql-js's own.
+   */
+  private unresolvedOperationResult(request: { operationName?: string }) {
+    return {
+      errors: [
+        new GraphQLError(
+          request.operationName == null
+            ? 'Must provide operation name if query contains multiple operations.'
+            : `Unknown operation named "${request.operationName}".`,
+        ),
+      ],
+    };
   }
 
   private wrapGatewayWithSchemaTransform(
@@ -141,8 +180,7 @@ export class ApolloGatewayDriver extends ApolloBaseDriver<ApolloGatewayDriverCon
     return async (requestContext: any) => {
       const { schema, operation, request } = requestContext;
       if (!operation) {
-        // Let the gateway report the unresolved operation itself
-        return executor(requestContext);
+        return this.unresolvedOperationResult(request);
       }
       if (!schema.getRootType(operation.operation)) {
         return {

@@ -92,6 +92,24 @@ describe('GraphQLFederationFactory', () => {
       expect(resolvers.Query.echo).toHaveBeenCalled();
     });
 
+    it('should keep the first line of a "typeDefs" element that follows a trailing comment', async () => {
+      resolverExplorer.explore.mockReturnValueOnce({});
+      scalarExplorer.explore.mockReturnValueOnce([]);
+
+      // SDL unique to this test: graphql-tag caches documents by their text
+      // with commas and whitespace collapsed
+      const schema = await graphqlFederationFactory.generateSchema({
+        typeDefs: [
+          'type Query { federatedTrailingCommentEcho: String }\n# no line break',
+          'extend type Query { federatedTrailingCommentPing: String }',
+        ],
+      });
+
+      expect(schema.getQueryType()!.getFields()).toHaveProperty(
+        'federatedTrailingCommentPing',
+      );
+    });
+
     it('should merge the "resolvers" option with the discovered resolvers field by field', async () => {
       const email = vi.fn();
       const displayName = vi.fn();
@@ -228,6 +246,78 @@ describe('GraphQLFederationFactory', () => {
           'Invoice',
         );
       });
+
+      it.each(['Node & PrivateNode', 'PrivateNode & Node'])(
+        'should inherit the reference resolver of the most specific interface (implements %s)',
+        async (interfaces) => {
+          const resolveReference = vi.fn();
+
+          resolverExplorer.explore.mockReturnValueOnce({
+            Node: { __resolveReference: vi.fn() },
+            PrivateNode: { __resolveReference: resolveReference },
+          });
+          scalarExplorer.explore.mockReturnValueOnce([]);
+
+          const schema = await graphqlFederationFactory.generateSchema({
+            inheritResolversFromInterfaces: true,
+            typeDefs: `
+              interface Node @key(fields: "id") { id: ID! }
+              interface PrivateNode implements Node @key(fields: "id") { id: ID! }
+              type Invoice implements ${interfaces} @key(fields: "id") { id: ID! }
+              type Query { invoice: Invoice }
+            `,
+          });
+          const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+          expect(
+            (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+          ).toBe(resolveReference);
+        },
+      );
+
+      it('should keep the own reference resolver of a type', async () => {
+        const resolveReference = vi.fn();
+
+        resolverExplorer.explore.mockReturnValueOnce({
+          PrivateNode: { __resolveReference: vi.fn() },
+          Invoice: { __resolveReference: resolveReference },
+        });
+        scalarExplorer.explore.mockReturnValueOnce([]);
+
+        const schema = await graphqlFederationFactory.generateSchema({
+          inheritResolversFromInterfaces: true,
+          typeDefs: `
+            interface PrivateNode @key(fields: "id") { id: ID! }
+            type Invoice implements PrivateNode @key(fields: "id") { id: ID! }
+            type Query { invoice: Invoice }
+          `,
+        });
+        const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+        expect(
+          (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+        ).toBe(resolveReference);
+      });
+    });
+
+    it('should not inherit the reference resolver of an interface without "inheritResolversFromInterfaces"', async () => {
+      resolverExplorer.explore.mockReturnValueOnce({
+        PrivateNode: { __resolveReference: vi.fn() },
+      });
+      scalarExplorer.explore.mockReturnValueOnce([]);
+
+      const schema = await graphqlFederationFactory.generateSchema({
+        typeDefs: `
+          interface PrivateNode @key(fields: "id") { id: ID! }
+          type Invoice implements PrivateNode @key(fields: "id") { id: ID! }
+          type Query { invoice: Invoice }
+        `,
+      });
+      const invoice = schema.getType('Invoice') as GraphQLObjectType;
+
+      expect(
+        (invoice.extensions as any).apollo?.subgraph?.resolveReference,
+      ).toBeUndefined();
     });
 
     it('should warn that the "directiveResolvers" option is ignored', async () => {

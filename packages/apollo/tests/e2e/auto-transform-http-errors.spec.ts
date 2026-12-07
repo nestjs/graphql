@@ -1,6 +1,7 @@
 import {
   HttpException,
   INestApplication,
+  InternalServerErrorException,
   Module,
   NotFoundException,
 } from '@nestjs/common';
@@ -19,6 +20,14 @@ class ErrorsResolver {
   @Query(() => String)
   throwHttpExceptionWithStringResponse(): string {
     throw new HttpException('Sign in first', 401);
+  }
+
+  @Query(() => String)
+  throwHttpExceptionWithErrorResponse(): string {
+    // An Error passed as the response of an HttpException stays on the server
+    const error = new Error('connect ECONNREFUSED 10.0.0.7:5432') as any;
+    error.response = { req: { headers: { authorization: 'Bearer secret' } } };
+    throw new InternalServerErrorException(error);
   }
 
   @Query(() => String)
@@ -91,6 +100,22 @@ describe('autoTransformHttpErrors', () => {
       code: 'UNAUTHENTICATED',
       originalError: 'Sign in first',
     });
+  });
+
+  it('should not expose an Error wrapped in an HttpException', async () => {
+    const res = await query('throwHttpExceptionWithErrorResponse');
+
+    expect(res.body.errors[0].message).toBe('Internal Server Error');
+    expect(res.body.errors[0].extensions).toEqual({
+      code: 'INTERNAL_SERVER_ERROR',
+      status: 500,
+      originalError: {
+        statusCode: 500,
+        message: 'Internal Server Error',
+      },
+    });
+    expect(res.text).not.toContain('secret');
+    expect(res.text).not.toContain('ECONNREFUSED');
   });
 
   it('should not transform errors that only look like an HttpException', async () => {

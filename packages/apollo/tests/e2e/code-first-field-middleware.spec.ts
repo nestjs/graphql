@@ -89,6 +89,20 @@ describe('@UseFieldMiddleware()', () => {
       });
     });
 
+    it('should keep the middleware that an interface adds to an inherited field overridden by a field resolver', async () => {
+      const data = await query(app, '{ contract { owner } }');
+      expect(data).toEqual({
+        contract: { owner: 'document(signed(resolver(value)))' },
+      });
+    });
+
+    it('should keep the middleware that a subclass adds to an inherited field overridden by a field resolver', async () => {
+      const data = await query(app, '{ editor { email phone } }');
+      expect(data).toEqual({
+        editor: { email: 'editor(value)', phone: 'editor(value)' },
+      });
+    });
+
     it('should keep the middleware on fields copied by mapped types', async () => {
       const data = await query(app, '{ partialItem { above combined plain } }');
       expect(data.partialItem).toEqual({

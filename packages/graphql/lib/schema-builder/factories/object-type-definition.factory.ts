@@ -12,7 +12,9 @@ import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
 import { OrphanedReferenceRegistry } from '../services/orphaned-reference.registry.js';
 import { TypeFieldsAccessor } from '../services/type-fields.accessor.js';
 import { TypeDefinitionsStorage } from '../storages/type-definitions.storage.js';
+import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { setTypeTarget } from '../utils/type-target.util.js';
 import { ArgsFactory } from './args.factory.js';
 import { AstDefinitionNodeFactory } from './ast-definition-node.factory.js';
 import { OutputTypeFactory } from './output-type.factory.js';
@@ -46,7 +48,7 @@ export class ObjectTypeDefinitionFactory {
         this.typeDefinitionsStorage.getInterfaceByTarget(prototype);
       return parentTypeDefinition ? parentTypeDefinition.type : undefined;
     };
-    return {
+    const definition: ObjectTypeDefinition = {
       target: metadata.target,
       isAbstract: metadata.isAbstract || false,
       interfaces: getInterfacesArray(metadata.interfaces),
@@ -66,6 +68,8 @@ export class ObjectTypeDefinitionFactory {
         fields: this.generateFields(metadata, options, getParentType),
       }),
     };
+    setTypeTarget(definition.type, definition.target);
+    return definition;
   }
 
   private generateInterfaces(
@@ -115,9 +119,19 @@ export class ObjectTypeDefinitionFactory {
         properties = this.typeFieldsAccessor.getInterfaceProperties(
           metadata,
           getParentType(),
+          (target) =>
+            !!(
+              this.typeDefinitionsStorage.getObjectTypeByTarget(target) ||
+              this.typeDefinitionsStorage.getInterfaceByTarget(target)
+            ),
         );
       }
-      properties = properties.concat(metadata.properties);
+      // With the metadata of the field resolver of a supertype it runs
+      properties = properties
+        .concat(metadata.properties)
+        .map((field) =>
+          TypeMetadataStorage.withBoundFieldResolver(metadata, field),
+        );
 
       properties.forEach((field: PropertyMetadata) => {
         const type = this.outputTypeFactory.create(

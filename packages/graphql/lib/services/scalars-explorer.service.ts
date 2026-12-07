@@ -35,6 +35,12 @@ export class ScalarsExplorerService extends BaseExplorerService {
   filterSchemaFirstScalar<T extends Record<string, Function | string> = any>(
     wrapper: InstanceWrapper<T>,
   ) {
+    // An alias ("useExisting") exposes the instance of the provider it points
+    // to, which is listed on its own
+    if (wrapper.isAlias) {
+      return undefined;
+    }
+    this.assertScalarIsStatic(wrapper);
     const { instance } = wrapper;
     if (!instance) {
       return undefined;
@@ -64,6 +70,12 @@ export class ScalarsExplorerService extends BaseExplorerService {
   filterCodeFirstScalar<T extends Record<string, Function | string> = any>(
     wrapper: InstanceWrapper<T>,
   ) {
+    // An alias ("useExisting") exposes the instance of the provider it points
+    // to, which is listed on its own
+    if (wrapper.isAlias) {
+      return undefined;
+    }
+    this.assertScalarIsStatic(wrapper);
     const { instance } = wrapper;
     if (!instance) {
       return undefined;
@@ -87,5 +99,26 @@ export class ScalarsExplorerService extends BaseExplorerService {
       type: typeRef,
       scalar: createScalarType(scalarNameMetadata, instance),
     };
+  }
+
+  /**
+   * Scalars are handed to the schema once: the instance of a scalar that is
+   * not static is a placeholder whose constructor never ran (or is missing,
+   * when the scalar class is provided with "useFactory"), so the schema would
+   * be left with parsers that validate nothing.
+   */
+  private assertScalarIsStatic(wrapper: InstanceWrapper) {
+    const { instance, token } = wrapper;
+    const scalarClass = instance ? instance.constructor : token;
+    if (
+      !isFunction(scalarClass) ||
+      !Reflect.getMetadata(SCALAR_NAME_METADATA, scalarClass) ||
+      (wrapper.isDependencyTreeStatic() && !wrapper.isTransient)
+    ) {
+      return;
+    }
+    throw new Error(
+      `"${scalarClass.name}" scalar is request or transient-scoped, or depends on a request-scoped provider. Classes annotated with the "@Scalar()" decorator must be static (singleton).`,
+    );
   }
 }

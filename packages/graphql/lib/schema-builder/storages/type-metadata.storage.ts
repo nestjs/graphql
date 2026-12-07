@@ -5,7 +5,11 @@ import {
   HIDE_FIELD_METADATA,
   RESOLVER_TYPE_METADATA,
 } from '../../graphql.constants.js';
-import { METADATA_FACTORY_NAME } from '../../plugin/plugin-constants.js';
+import {
+  MAPPED_TYPE_METADATA,
+  METADATA_FACTORY_NAME,
+} from '../../plugin/plugin-constants.js';
+import { createResolverHostLookup } from '../../utils/resolver-host-lookup.util.js';
 import { MetadataByTargetCollection } from '../collections/index.js';
 import { CannotDetermineHostTypeError } from '../errors/cannot-determine-host-type.error.js';
 import { UndefinedResolverTypeError } from '../errors/undefined-resolver-type.error.js';
@@ -15,6 +19,7 @@ import {
   ClassDirectiveMetadata,
   ClassExtensionsMetadata,
   ClassMetadata,
+  DirectiveMetadata,
   EnumMetadata,
   FieldResolverMetadata,
   MethodArgsMetadata,
@@ -28,6 +33,7 @@ import {
 } from '../metadata/index.js';
 import { InterfaceMetadata } from '../metadata/interface.metadata.js';
 import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
+import { getBoundArgs } from '../helpers/get-bound-args.helper.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
 import { ResolverImplementationMap } from './resolver-implementation.map.js';
 
@@ -42,6 +48,14 @@ export class TypeMetadataStorageHost {
     subscriptions: Array<ResolverTypeMetadata>;
   };
   private fieldResolvers = new Array<FieldResolverMetadata>();
+  private fieldResolversByHost = new Map<
+    ClassMetadata,
+    Map<string, FieldResolverMetadata>
+  >();
+  private findFieldResolverHost?: (
+    type: ClassMetadata,
+    fieldName: string,
+  ) => ClassMetadata | undefined;
   private readonly enums = new Array<EnumMetadata>();
   private readonly unions = new Array<UnionMetadata>();
   private readonly metadataByTargetCollection =
@@ -268,7 +282,18 @@ export class TypeMetadataStorageHost {
       .get(metadata.target)
       .fields.getByName(metadata.name);
 
-    if (existingMetadata) {
+    if (
+      existingMetadata &&
+      Reflect.hasOwnMetadata(MAPPED_TYPE_METADATA, metadata.target)
+    ) {
+      // A mapped type helper registers its fields again when the serialized
+      // plugin metadata is loaded (refresh hook): the latest registration is
+      // the current one. Updated in place, as compiled metadata refers to it.
+      // A lazy "@Field()" registration is stored in two lists (per target and
+      // for all fields), so a stale one can run again after the refreshed one;
+      // both lists keep the registration order, so the refreshed one follows.
+      Object.assign(existingMetadata, metadata);
+    } else if (existingMetadata) {
       const options = existingMetadata.options;
       if (isUndefined(options.nullable) && isUndefined(options.defaultValue)) {
         options.nullable = metadata.options.nullable;
@@ -489,9 +514,12 @@ export class TypeMetadataStorageHost {
       item.classMetadata = this.metadataByTargetCollection.get(
         item.target,
       ).resolver;
-      item.methodArgs = this.metadataByTargetCollection
-        .get(item.target)
-        .params.getByName(item.methodName);
+      // With the "@Args()" an override inherits, as they stay bound at run time
+      item.methodArgs = getBoundArgs(item.target, item.methodName, (classRef) =>
+        this.metadataByTargetCollection
+          .get(classRef)
+          .params.getByName(item.methodName),
+      );
       item.directives = this.metadataByTargetCollection
         .get(item.target)
         .fieldDirectives.getByName(item.methodName);
@@ -567,6 +595,79 @@ export class TypeMetadataStorageHost {
       });
       host.properties = properties;
     });
+
+    this.fieldResolversByHost = handlersByHost;
+    this.findFieldResolverHost = createResolverHostLookup<ClassMetadata>(
+      (type) => this.getSupertypesMetadata(type),
+      (type, fieldName) => !!handlersByHost.get(type)?.has(fieldName),
+    );
+  }
+
+  /**
+   * The `field` that `type` serves, with the metadata of the `@ResolveField()` handler of a
+   * supertype that the field resolver binder binds on it (see `createResolverHostLookup()`).
+   *
+   * The binder runs that handler whichever declaration of the field the type ends up with (its
+   * own, or the one of another interface it lists later), so the handler's arguments apply, and its
+   * extensions, directives and complexity fill what that declaration leaves unset. The type,
+   * nullability, description and deprecation of the declaration are kept, as are the values it
+   * sets itself. The host type of the handler already serves it (see
+   * `compileFieldResolverMetadata()`).
+   */
+  withBoundFieldResolver(
+    type: ClassMetadata,
+    field: PropertyMetadata,
+  ): PropertyMetadata {
+    const host = this.findFieldResolverHost?.(type, field.schemaName);
+    if (!host || host === type) {
+      return field;
+    }
+    const item = this.fieldResolversByHost.get(host).get(field.schemaName);
+    const directives = field.directives ?? [];
+    const directiveNames = new Set(directives.map(getDirectiveName));
+    return {
+      ...field,
+      complexity: field.complexity ?? item.complexity,
+      methodArgs:
+        item.methodArgs?.length > 0 ? item.methodArgs : field.methodArgs,
+      directives: [
+        ...directives,
+        ...(item.directives ?? []).filter(
+          (directive) => !directiveNames.has(getDirectiveName(directive)),
+        ),
+      ],
+      extensions: { ...item.extensions, ...field.extensions },
+    };
+  }
+
+  /**
+   * The interfaces `type` implements and the object or interface type its class extends, in the
+   * order the field resolver binder reads them.
+   */
+  private getSupertypesMetadata(type: ClassMetadata): ClassMetadata[] {
+    const getInterfaces = (metadata: ClassMetadata) =>
+      getInterfacesArray((metadata as ObjectTypeMetadata).interfaces)
+        .map((interfaceRef) => this.getObjectOrInterfaceMetadata(interfaceRef))
+        .filter(Boolean);
+
+    const supertypes = getInterfaces(type);
+    for (
+      let classRef = Object.getPrototypeOf(type.target);
+      classRef?.prototype;
+      classRef = Object.getPrototypeOf(classRef)
+    ) {
+      const parent = this.getObjectOrInterfaceMetadata(classRef);
+      if (!parent) {
+        continue;
+      }
+      if (!parent.isAbstract) {
+        supertypes.push(parent);
+        break;
+      }
+      // An abstract type is not in the schema, its interfaces are
+      supertypes.push(...getInterfaces(parent));
+    }
+    return [...new Set(supertypes)];
   }
 
   /**
@@ -778,8 +879,12 @@ export class TypeMetadataStorageHost {
 
   /**
    * Reassigns every handler declared on a base class to the resolver class that implements it. See
-   * {@link ResolverImplementationMap} for why that is necessary. A handler that resolver overrides
-   * keeps its own class: the override is what the resolvers explorer binds there.
+   * {@link ResolverImplementationMap} for why that is necessary. The resolvers explorer binds a
+   * handler on every serving resolver that runs it (i.e. does not override it), so when the
+   * resolver at the end of the chain overrides it, it goes to the first other serving resolver that
+   * runs it, typed by name or not decorated with `@Resolver()` at all. A handler that no serving
+   * resolver runs keeps its own class. The class that declares a reassigned handler is kept as
+   * `declaredOn`, so that the most derived declaration of a field wins (see `RootTypeFactory`).
    */
   private compileExtendedResolversMetadata(servingResolvers: Function[]) {
     const servingResolverSet = new Set(servingResolvers);
@@ -789,22 +894,38 @@ export class TypeMetadataStorageHost {
       ),
       [this.queries, this.mutations, this.subscriptions, this.fieldResolvers],
     );
+    const resolversByBaseClass =
+      this.groupResolversByBaseClass(servingResolvers);
 
-    if (implementations.isEmpty) {
-      return {
-        queries: this.queries,
-        mutations: this.mutations,
-        subscriptions: this.subscriptions,
-      };
-    }
+    const findServingResolver = (handler: ResolverTypeMetadata) => {
+      const implementation =
+        implementations.getResolverImplementationForBaseClass(handler.target);
+      if (
+        implementation &&
+        this.isHandlerServedBy(handler, implementation.target)
+      ) {
+        return implementation.target;
+      }
+      if (servingResolverSet.has(handler.target)) {
+        return undefined;
+      }
+      return resolversByBaseClass
+        .get(handler.target)
+        ?.find((resolver) => this.isHandlerServedBy(handler, resolver));
+    };
 
     const collectAllMetadata = (handlers: ResolverTypeMetadata[]) =>
       handlers.map((handler) => {
-        const classMetadata =
-          implementations.getResolverImplementationForBaseClass(handler.target);
-        return classMetadata &&
-          this.isHandlerServedBy(handler, classMetadata.target)
-          ? { ...handler, target: classMetadata.target, classMetadata }
+        const resolver = findServingResolver(handler);
+        return resolver
+          ? {
+              ...handler,
+              declaredOn: handler.target,
+              target: resolver,
+              // A resolver typed by name or not decorated has none
+              classMetadata:
+                this.metadataByTargetCollection.get(resolver).resolver,
+            }
           : handler;
       });
 
@@ -814,6 +935,11 @@ export class TypeMetadataStorageHost {
       subscriptions: collectAllMetadata(this.subscriptions),
     };
   }
+}
+
+/** The name of a directive, e.g. "auth" for `@auth(role: "admin")`. */
+function getDirectiveName({ sdl }: DirectiveMetadata): string {
+  return /^\s*@(\w+)/.exec(sdl)?.[1] ?? sdl;
 }
 
 const globalRef = global as any;
