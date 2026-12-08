@@ -64,7 +64,7 @@
     "chokidar": "4.0.3",
     "es-toolkit": "1.53.2",
     "graphql-tag": "2.12.7",
-    "graphql-ws": "6.4.3",
+    "graphql-ws": "6.5.0",
     "normalize-path": "3.0.0",
     "tinyglobby": "0.2.17",
     "tslib": "2.9.1",
