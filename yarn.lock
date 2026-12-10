@@ -5584,10 +5584,10 @@ mercurius-integration-testing@9.0.1:
     cookie "^1.0.0"
     ws "^8.12.1"
 
-mercurius@16.13.0:
-  version "16.13.0"
-  resolved "https://registry.yarnpkg.com/mercurius/-/mercurius-16.13.0.tgz#0b2ab23d42d15a60e65df0b92561320c3200fc49"
-  integrity sha512-bmCpmmZ4aAlnApBF/G+RMQTmLcADv9g55w4m50mop5L2QkhTBZMeT15c65w//+blrCMVp0L00ToFUHg4CXyNjw==
+mercurius@16.14.0:
+  version "16.14.0"
+  resolved "https://registry.yarnpkg.com/mercurius/-/mercurius-16.14.0.tgz#85a6c6b6c41fe5a57b79ce34bcd408b0e3242dec"
+  integrity sha512-KxEfFJPmpFtm8hV2pBKfp6/v8Kiq5DFxxDZ6j+hGLVtVl2oM7DfSImYQU+e3NjFjPfUd/T3ZKpQtO6lF3LTi6g==
   dependencies:
     "@fastify/error" "^4.0.0"
     "@fastify/static" "^10.1.0"
