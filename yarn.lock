@@ -4443,10 +4443,10 @@ graphql-tag@2.12.7:
   dependencies:
     tslib "^2.1.0"
 
-graphql-ws@6.4.3:
-  version "6.4.3"
-  resolved "https://registry.yarnpkg.com/graphql-ws/-/graphql-ws-6.4.3.tgz#a879456f6df5350fd70cfe6394fcafded8ed06a3"
-  integrity sha512-wdnv6+iQF0U3rPeaoCALqyFHLE7zansTAqBnsrbwyzgj/Iu0kaglAsA8k3nGDHu9AmeGOQI3uH6C+ojz3DO9AA==
+graphql-ws@6.5.0:
+  version "6.5.0"
+  resolved "https://registry.yarnpkg.com/graphql-ws/-/graphql-ws-6.5.0.tgz#073859f51f8ec2b168f029352ad4e57f646b9e55"
+  integrity sha512-VfRzD/1Nq2cw36V/N/ZTDh8htDCiz68fNTqCCEFeC98yox2BoCUePL4LjtXHSh/MwHeKyg9enm5N7V4zfZ4FQg==
 
 graphql-ws@^6.0.6:
   version "6.0.8"
