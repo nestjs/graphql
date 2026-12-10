@@ -8376,7 +8376,12 @@ write-file-atomic@8.0.0, write-file-atomic@^8.0.0:
   dependencies:
     signal-exit "^4.0.1"
 
-ws@8.23.1, ws@^8.12.1, ws@^8.16.0, ws@^8.18.3, ws@^8.2.2:
+ws@8.23.2:
+  version "8.23.2"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.2.tgz#89f3d8190079bc1ee97e093d4c8954feb5df523b"
+  integrity sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==
+
+ws@^8.12.1, ws@^8.16.0, ws@^8.18.3, ws@^8.2.2:
   version "8.23.1"
   resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.1.tgz#7e32c1948f0a77872fa2fd0580970683986b5fdc"
   integrity sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==
