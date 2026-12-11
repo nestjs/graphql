@@ -4436,10 +4436,10 @@ graphql-subscriptions@3.1.0:
   resolved "https://registry.yarnpkg.com/graphql-subscriptions/-/graphql-subscriptions-3.1.0.tgz#0a5bf7eb0ea147e0257fe147e2919b229d1c391e"
   integrity sha512-lTSn6K98k2NIAOOvt86K0NBQ8sMNIyLoV7NgDcH3A41PZh7eGyO2/jT+p+c6994+XEP8SJ7zFwL3nDeIaxcR3Q==
 
-graphql-tag@2.12.7:
-  version "2.12.7"
-  resolved "https://registry.yarnpkg.com/graphql-tag/-/graphql-tag-2.12.7.tgz#4c82de0af91679b1940f149819fc8351801ed130"
-  integrity sha512-xnE/NFzy+0eIesvAsREJZ284zTl/wYuBAvpsFSDhRGRdRHdnE90M21Q3xAWyYInb0J756c6x0pIQ62+vtvOs1Q==
+graphql-tag@2.13.0:
+  version "2.13.0"
+  resolved "https://registry.yarnpkg.com/graphql-tag/-/graphql-tag-2.13.0.tgz#7f6c8646ae9585f12160ccff03da9238ae928f03"
+  integrity sha512-8M0RhYj4TYS3K5e1TfplDa5x4MEHf0/RbXYfG/Y9ltWtaMr6OxFaaAZoEV8sdUadaQMkV9ACEmmLSnxTA8DAPw==
   dependencies:
     tslib "^2.1.0"
 

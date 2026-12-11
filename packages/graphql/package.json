@@ -63,7 +63,7 @@
     "@nestjs/mapped-types": "12.0.1",
     "chokidar": "4.0.3",
     "es-toolkit": "1.53.2",
-    "graphql-tag": "2.12.7",
+    "graphql-tag": "2.13.0",
     "graphql-ws": "6.4.3",
     "normalize-path": "3.0.0",
     "tinyglobby": "0.2.17",
