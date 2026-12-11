@@ -1,5 +1,7 @@
 export * from './args-type.decorator.js';
 export * from './args.decorator.js';
+export * from './batch-resolve-field.decorator.js';
+export * from './batch-resolve-reference.decorator.js';
 export * from './context.decorator.js';
 export * from './directive.decorator.js';
 export * from './extensions.decorator.js';
@@ -8,6 +10,7 @@ export * from './hide-field.decorator.js';
 export * from './info.decorator.js';
 export * from './input-type.decorator.js';
 export * from './interface-type.decorator.js';
+export * from './loader.decorator.js';
 export * from './mutation.decorator.js';
 export * from './object-type.decorator.js';
 export * from './parent.decorator.js';
