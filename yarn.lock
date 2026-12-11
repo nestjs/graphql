@@ -276,10 +276,10 @@
   resolved "https://registry.yarnpkg.com/@apollo/utils.withrequired/-/utils.withrequired-3.0.0.tgz#1342bab438528d09c41e43ce33cb976fa9c99e52"
   integrity sha512-aaxeavfJ+RHboh7c2ofO5HHtQobGX4AgUujXP4CXpREHp9fQ9jPi6K9T1jrAKe7HIipoP0OJ1gd6JamSkFIpvA==
 
-"@as-integrations/express5@^1.1.2":
-  version "1.1.2"
-  resolved "https://registry.yarnpkg.com/@as-integrations/express5/-/express5-1.1.2.tgz#5c5b207b8e457bbd546e9b20898d0b1f4a478480"
-  integrity sha512-BxfwtcWNf2CELDkuPQxi5Zl3WqY/dQVJYafeCBOGoFQjv5M0fjhxmAFZ9vKx/5YKKNeok4UY6PkFbHzmQrdxIA==
+"@as-integrations/express5@^2.0.0":
+  version "2.0.0"
+  resolved "https://registry.yarnpkg.com/@as-integrations/express5/-/express5-2.0.0.tgz#5f277cf2e38563ba50a97ae9d325914e5dce79d6"
+  integrity sha512-wlhFuDZ5XLUWqkDuCxvLrxg61NdBNx9KLAaH/u1aAoScPbJRy07oiYqmhQHoHeDW1pLU0jHeWHIs40wBvzlu3w==
 
 "@as-integrations/fastify@3.1.0":
   version "3.1.0"
