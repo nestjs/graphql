@@ -23,12 +23,16 @@ export class LazyMetadataStorageHost {
     options?: { isField: boolean },
   ) {
     if (func && options?.isField) {
-      this.updateStorage(FIELD_LAZY_METADATA, func);
-      this.updateStorage(targetOrFn as Type<unknown>, func);
+      const wrapped = this.wrapSingleCall(func);
+      this.updateStorage(FIELD_LAZY_METADATA, wrapped);
+      this.updateStorage(targetOrFn as Type<unknown>, wrapped);
     } else if (func) {
-      this.updateStorage(targetOrFn as Type<unknown>, func);
+      this.updateStorage(
+        targetOrFn as Type<unknown>,
+        this.wrapSingleCall(func),
+      );
     } else {
-      this.updateStorage(NO_TARGET_METADATA, targetOrFn);
+      this.updateStorage(NO_TARGET_METADATA, this.wrapSingleCall(targetOrFn));
     }
   }
 
@@ -83,18 +87,21 @@ export class LazyMetadataStorageHost {
     return flatten(typesWithPrototypes);
   }
 
-  private updateStorage(key: symbol | Type<unknown>, func: Function) {
-    const existingArray = this.lazyMetadataByTarget.get(key);
+  private wrapSingleCall(func: Function): Function {
     let called = false;
-    const singleCallFunctionWrapper = () => {
+    return () => {
       if (called) return;
       func();
       called = true;
     };
+  }
+
+  private updateStorage(key: symbol | Type<unknown>, func: Function) {
+    const existingArray = this.lazyMetadataByTarget.get(key);
     if (existingArray) {
-      existingArray.push(singleCallFunctionWrapper);
+      existingArray.push(func);
     } else {
-      this.lazyMetadataByTarget.set(key, [singleCallFunctionWrapper]);
+      this.lazyMetadataByTarget.set(key, [func]);
     }
   }
 }
