@@ -11,9 +11,11 @@ export class GqlExecutionContext
   implements GraphQLArgumentsHost
 {
   static create(context: ExecutionContext): GqlExecutionContext {
-    const type = context.getType();
+    const type = context.getType<GqlContextType>();
     const gqlContext = new GqlExecutionContext(
-      normalizeResolverArgs(context.getArgs()),
+      type === 'graphql'
+        ? normalizeResolverArgs(context.getArgs())
+        : context.getArgs(),
       context.getClass(),
       context.getHandler(),
     );
