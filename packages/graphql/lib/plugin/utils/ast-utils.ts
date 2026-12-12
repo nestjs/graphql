@@ -158,7 +158,7 @@ export function getDecoratorName(decorator: Decorator) {
       // When "import * as _" is used
       const propertyAccessExpression =
         callExpression.expression as PropertyAccessExpression;
-      return getIdentifierFromName(propertyAccessExpression.name).getText();
+      return getIdentifierFromName(propertyAccessExpression.name)?.getText();
     }
 
     if (callExpression.kind === ts.SyntaxKind.CallExpression) {
@@ -167,16 +167,20 @@ export function getDecoratorName(decorator: Decorator) {
       if (isDynamicallyAdded(identifier)) {
         return undefined;
       }
-      return getIdentifierFromName(identifier).getText();
+      return getIdentifierFromName(identifier)?.getText();
     }
   }
-  return getIdentifierFromName(decorator.expression).getText();
+  return getIdentifierFromName(decorator.expression)?.getText();
 }
 
 function getIdentifierFromName(expression: LeftHandSideExpression) {
   const identifier = getNameFromExpression(expression);
-  if (expression && expression.kind !== SyntaxKind.Identifier) {
-    throw new Error();
+  if (
+    !identifier ||
+    identifier.kind !== SyntaxKind.Identifier ||
+    isDynamicallyAdded(identifier)
+  ) {
+    return undefined;
   }
   return identifier;
 }
@@ -458,7 +462,11 @@ export function updateDecoratorArguments<
       return decorator;
     }
 
-    const decoratorExpression = decorator.expression as ts.CallExpression;
+    if (!ts.isCallExpression(decorator.expression)) {
+      return decorator;
+    }
+
+    const decoratorExpression = decorator.expression;
     updated = true;
     return f.updateDecorator(
       decorator,
