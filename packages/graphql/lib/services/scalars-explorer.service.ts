@@ -42,7 +42,8 @@ export class ScalarsExplorerService extends BaseExplorerService {
     }
     this.assertScalarIsStatic(wrapper);
     const { instance } = wrapper;
-    if (!instance) {
+    // A value without a prototype (a module namespace object) has no class
+    if (!instance || !isFunction(instance.constructor)) {
       return undefined;
     }
     const scalarName: string = Reflect.getMetadata(
@@ -77,7 +78,8 @@ export class ScalarsExplorerService extends BaseExplorerService {
     }
     this.assertScalarIsStatic(wrapper);
     const { instance } = wrapper;
-    if (!instance) {
+    // A value without a prototype (a module namespace object) has no class
+    if (!instance || !isFunction(instance.constructor)) {
       return undefined;
     }
     const scalarNameMetadata = Reflect.getMetadata(

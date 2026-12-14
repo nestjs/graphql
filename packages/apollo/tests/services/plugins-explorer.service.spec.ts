@@ -62,6 +62,26 @@ describe('PluginsExplorerService', () => {
   it.each([
     ['depends on a request-scoped provider', [ApiKeyPlugin, AuditLog]],
     ['is transient', [TransientPlugin]],
+    [
+      'is provided via a request-scoped factory',
+      [
+        {
+          provide: SingletonPlugin,
+          useFactory: () => new SingletonPlugin(),
+          scope: Scope.REQUEST,
+        },
+      ],
+    ],
+    [
+      'is provided via a transient-scoped factory',
+      [
+        {
+          provide: SingletonPlugin,
+          useFactory: () => new SingletonPlugin(),
+          scope: Scope.TRANSIENT,
+        },
+      ],
+    ],
   ])(
     'should refuse a plugin that %s, which would run unconstructed',
     async (_, providers) => {
@@ -70,4 +90,14 @@ describe('PluginsExplorerService', () => {
       );
     },
   );
+
+  it('should ignore unrelated providers with a null prototype', async () => {
+    const plugins = await explore([
+      SingletonPlugin,
+      { provide: 'NULL_PROTO_VALUE', useValue: Object.create(null) },
+    ]);
+
+    expect(plugins).toHaveLength(1);
+    expect(plugins[0]).toBeInstanceOf(SingletonPlugin);
+  });
 });
