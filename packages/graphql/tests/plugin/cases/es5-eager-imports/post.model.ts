@@ -7,8 +7,8 @@
  * In this case ModelA will reference in schema ModelB but ModelB
  * will never appear in runtime code hence will never be executed and registered.
  *
- * For this case we create an 'eager' import in the begining of the file to make
- * sure all types used in metadata is loaded into runtime
+ * For this case we create an 'eager' import in the beginning of the file to make
+ * sure all types used in metadata are loaded into runtime
  */
 
 import { Author } from './author.model.js';
