@@ -47,7 +47,8 @@
   },
   "files": [
     "dist",
-    "plugin.cjs"
+    "plugin.cjs",
+    "!dist/tests"
   ],
   "publishConfig": {
     "access": "public"

@@ -25,7 +25,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/tests"
   ],
   "homepage": "https://github.com/nestjs/graphql#readme",
   "repository": {
