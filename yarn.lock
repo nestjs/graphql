@@ -127,10 +127,10 @@
     "@apollo/utils.createhash" "^3.0.0"
     "@apollo/utils.keyvaluecache" "^4.0.0"
 
-"@apollo/server@5.5.4":
-  version "5.5.4"
-  resolved "https://registry.yarnpkg.com/@apollo/server/-/server-5.5.4.tgz#f9b2ee726b935f8e80a914af8d0ea094d6bac191"
-  integrity sha512-TeFZc4+uxcHA4h+xEl1TSJkY8VzJx9LARy3awoF1cjmNcUdfT6mCwssJ89uVbmulFdtnTxbCOz3L361P0ENaAQ==
+"@apollo/server@5.5.5":
+  version "5.5.5"
+  resolved "https://registry.yarnpkg.com/@apollo/server/-/server-5.5.5.tgz#df37e79f080831dbcd1efe8d17097deb5ddfe753"
+  integrity sha512-oJKzbrmu/ETFjomN0IlIQ5aIx4bxlkUOOIhYDSiLEJfutF5wgWekRWZBi/6Q6EtCmLNalxQ9nSLQiiAXJWAxPA==
   dependencies:
     "@apollo/cache-control-types" "^1.0.3"
     "@apollo/server-gateway-interface" "^2.0.0"
@@ -146,8 +146,8 @@
     "@graphql-tools/schema" "^10.0.0 <10.1.2"
     "@graphql-tools/utils" "^10.9.1 || ^11.0.0 || >=12.0.0 <12.0.2"
     async-retry "^1.2.1"
-    body-parser "^2.2.2"
-    content-type "^1.0.5"
+    body-parser "^2.4.0"
+    content-type "^2.0.0"
     cors "^2.8.5"
     finalhandler "^2.1.0"
     loglevel "^1.6.8"
@@ -155,10 +155,10 @@
     negotiator "^1.0.0"
     whatwg-mimetype "^4.0.0"
 
-"@apollo/subgraph@2.17.0":
-  version "2.17.0"
-  resolved "https://registry.yarnpkg.com/@apollo/subgraph/-/subgraph-2.17.0.tgz#2aa3e93296f4443feb0e62db8ac9800c1727dcf7"
-  integrity sha512-q4T0sFiYfQC5Vk/qNRVpjpCdKL+++p7Zly4hZHeRY8qh5Mg2KzS5f/IMv53y8lcuxHgkv9auZPQUsk1ehv1uPQ==
+"@apollo/subgraph@2.17.2":
+  version "2.17.2"
+  resolved "https://registry.yarnpkg.com/@apollo/subgraph/-/subgraph-2.17.2.tgz#772ff524637d541beb3fdc4301bf3f1387e4a0ee"
+  integrity sha512-jDwLJIk3IJ6+gqJr9xRy2o0FQJ/zxPP7Yl5NscXhBlayNaDECYqhVblJwGlEIufFGYpOeCzx1b/hclXhmZR7Cw==
   dependencies:
     "@apollo/cache-control-types" "^1.0.3"
     "@graphql-tools/utils" "^12.0.0"
@@ -2727,7 +2727,7 @@ bl@4.1.0, bl@^4.0.3, bl@^4.1.0:
     inherits "^2.0.4"
     readable-stream "^3.4.0"
 
-body-parser@^2.2.2, body-parser@^2.3.0:
+body-parser@^2.3.0, body-parser@^2.4.0:
   version "2.4.0"
   resolved "https://registry.yarnpkg.com/body-parser/-/body-parser-2.4.0.tgz#337a76249270f83e450ad385a9606ca3b4a75c06"
   integrity sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==
@@ -3147,11 +3147,6 @@ content-type@2.1.0, content-type@^2.0.0, content-type@^2.1.0:
   version "2.1.0"
   resolved "https://registry.yarnpkg.com/content-type/-/content-type-2.1.0.tgz#d9389c43c0a8cf6a355db464d21e07092a40493a"
   integrity sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==
-
-content-type@^1.0.5:
-  version "1.0.5"
-  resolved "https://registry.yarnpkg.com/content-type/-/content-type-1.0.5.tgz#8b773162656d1d1086784c8f23a54ce6d73d7918"
-  integrity sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==
 
 conventional-changelog-angular@9.4.0:
   version "9.4.0"
@@ -4465,10 +4460,10 @@ graphql-subscriptions@3.1.0:
   resolved "https://registry.yarnpkg.com/graphql-subscriptions/-/graphql-subscriptions-3.1.0.tgz#0a5bf7eb0ea147e0257fe147e2919b229d1c391e"
   integrity sha512-lTSn6K98k2NIAOOvt86K0NBQ8sMNIyLoV7NgDcH3A41PZh7eGyO2/jT+p+c6994+XEP8SJ7zFwL3nDeIaxcR3Q==
 
-graphql-tag@2.12.7:
-  version "2.12.7"
-  resolved "https://registry.yarnpkg.com/graphql-tag/-/graphql-tag-2.12.7.tgz#4c82de0af91679b1940f149819fc8351801ed130"
-  integrity sha512-xnE/NFzy+0eIesvAsREJZ284zTl/wYuBAvpsFSDhRGRdRHdnE90M21Q3xAWyYInb0J756c6x0pIQ62+vtvOs1Q==
+graphql-tag@2.13.0:
+  version "2.13.0"
+  resolved "https://registry.yarnpkg.com/graphql-tag/-/graphql-tag-2.13.0.tgz#7f6c8646ae9585f12160ccff03da9238ae928f03"
+  integrity sha512-8M0RhYj4TYS3K5e1TfplDa5x4MEHf0/RbXYfG/Y9ltWtaMr6OxFaaAZoEV8sdUadaQMkV9ACEmmLSnxTA8DAPw==
   dependencies:
     tslib "^2.1.0"
 
