@@ -7,8 +7,10 @@ import {
   GraphQLSchemaFactory,
   InputType,
   IntersectionType,
+  ObjectType,
   OmitType,
   PartialType,
+  PickType,
   Query,
   Resolver,
   TypeMetadataStorage,
@@ -73,6 +75,39 @@ class DeprecationResolver {
   }
 }
 
+@ObjectType()
+class User {
+  @Field({ deprecationReason: 'Use "email" instead' })
+  username!: string;
+
+  @Field({ nullable: true, deprecationReason: 'Use "email" instead' })
+  nickname?: string;
+
+  @Field()
+  email!: string;
+}
+
+@InputType()
+class CreateUserInput extends OmitType(User, ['email'] as const, InputType) {}
+
+@InputType()
+class UserNameInput extends PickType(
+  User,
+  ['username', 'nickname'] as const,
+  InputType,
+) {}
+
+@Resolver()
+class UserResolver {
+  @Query(() => String)
+  users(
+    @Args('create') create: CreateUserInput,
+    @Args('name') name: UserNameInput,
+  ): string {
+    return 'ok';
+  }
+}
+
 describe('Input field deprecation on inherited fields', () => {
   let schemaFactory: GraphQLSchemaFactory;
 
@@ -107,4 +142,16 @@ describe('Input field deprecation on inherited fields', () => {
     expect(fields.legacyName.deprecationReason).toBeUndefined();
     expect(fields.alias.deprecationReason).toBe('Use "name" instead');
   });
+
+  it.each(['CreateUserInput', 'UserNameInput'])(
+    'drops the deprecation of a required field %s inherits from an object type',
+    async (name) => {
+      const schema = await schemaFactory.create([UserResolver]);
+      const type = schema.getType(name) as GraphQLInputObjectType;
+      const fields = type.getFields();
+
+      expect(fields.username.deprecationReason).toBeUndefined();
+      expect(fields.nickname.deprecationReason).toBe('Use "email" instead');
+    },
+  );
 });
