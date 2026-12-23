@@ -695,6 +695,46 @@ export class InviteInput {
   });
 });
 
+describe('API model properties: readonly arrays', () => {
+  it('should type readonly arrays like mutable ones', () => {
+    const source = `
+enum Status {
+    ENABLED,
+    DISABLED
+}
+
+@InputType()
+export class Guest {
+    name: string;
+}
+
+@InputType()
+export class InviteInput {
+    names: readonly string[];
+    ids: ReadonlyArray<number>;
+    matrix: readonly (readonly string[])[];
+    statuses: readonly Status[];
+    guests: readonly Guest[];
+    optionalNames?: readonly string[] | null;
+
+    @Field()
+    tags: readonly string[];
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('names: { type: () => [String] }');
+    expect(actual).toContain('ids: { type: () => [Number] }');
+    expect(actual).toContain('matrix: { type: () => [[String]] }');
+    expect(actual).toContain('statuses: { type: () => [Status] }');
+    expect(actual).toMatch(/guests: \{ type: \(\) => \[(\w+\.)?Guest\] \}/);
+    expect(actual).toContain(
+      'optionalNames: { nullable: true, type: () => [String] }',
+    );
+    expect(actual).toContain('Field(() => [String], {})');
+  });
+});
+
 describe('API model properties: Promise, Observable and import look-alikes', () => {
   it('should not mistake a type for a Promise, an Observable or an import because of its name or path', () => {
     const source = `
