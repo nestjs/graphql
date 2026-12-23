@@ -83,6 +83,9 @@ class User {
   @Field({ nullable: true, deprecationReason: 'Use "email" instead' })
   nickname?: string;
 
+  @Field({ defaultValue: 'en', deprecationReason: 'Use "email" instead' })
+  locale!: string;
+
   @Field()
   email!: string;
 }
@@ -93,7 +96,7 @@ class CreateUserInput extends OmitType(User, ['email'] as const, InputType) {}
 @InputType()
 class UserNameInput extends PickType(
   User,
-  ['username', 'nickname'] as const,
+  ['username', 'nickname', 'locale'] as const,
   InputType,
 ) {}
 
@@ -152,6 +155,7 @@ describe('Input field deprecation on inherited fields', () => {
 
       expect(fields.username.deprecationReason).toBeUndefined();
       expect(fields.nickname.deprecationReason).toBe('Use "email" instead');
+      expect(fields.locale.deprecationReason).toBe('Use "email" instead');
     },
   );
 });
