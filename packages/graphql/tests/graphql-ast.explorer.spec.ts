@@ -1,4 +1,7 @@
-import { GraphQLAstExplorer } from '../lib/index.js';
+import {
+  DefinitionsGeneratorOptions,
+  GraphQLAstExplorer,
+} from '../lib/index.js';
 import { gql } from 'graphql-tag';
 
 describe('GraphQLAstExplorer', () => {
@@ -195,6 +198,58 @@ describe('GraphQLAstExplorer', () => {
 
       expect(getTypenameField('CatSchema').type).toBe("'Cat'");
       expect(getTypenameField('IQuery').type).toBe("'Query'");
+    });
+
+    describe('when the schema declares a "Date" scalar', () => {
+      const document = gql`
+        scalar Date
+
+        type Cat {
+          birthday: Date!
+        }
+      `;
+
+      const generate = async (options: DefinitionsGeneratorOptions) => {
+        const sourceFile = await new GraphQLAstExplorer().explore(
+          document,
+          '/dev/null',
+          'interface',
+          options,
+        );
+        return sourceFile.getFullText();
+      };
+
+      it('should use the built-in "Date" type by default', async () => {
+        const definitions = await generate({});
+
+        expect(definitions).toContain('birthday: Date;');
+        expect(definitions).not.toContain('type Date');
+      });
+
+      it('should declare the name that "typeName" gives it', async () => {
+        const definitions = await generate({
+          typeName: (name: string) => `${name}Schema`,
+        });
+
+        expect(definitions).toContain('birthday: DateSchema;');
+        expect(definitions).toContain('export type DateSchema = Date;');
+      });
+
+      it('should apply "customScalarTypeMapping"', async () => {
+        const definitions = await generate({
+          customScalarTypeMapping: { Date: 'string' },
+        });
+
+        expect(definitions).toContain('export type Date = string;');
+      });
+
+      it('should not declare a type that refers to itself', async () => {
+        const definitions = await generate({
+          customScalarTypeMapping: { Date },
+        });
+
+        expect(definitions).not.toContain('type Date');
+      });
     });
   });
 });
