@@ -600,9 +600,13 @@ export class ModelClassVisitor {
       }
     }
 
-    const type = typeChecker.getTypeAtLocation(node);
+    let type = typeChecker.getTypeAtLocation(node);
     if (!type) {
       return undefined;
+    }
+    if (!ts.isTypeNode(node)) {
+      // The inferred type of "readonly limit = 10" is the literal 10
+      type = typeChecker.getBaseTypeOfLiteralType(type);
     }
 
     const typeReferenceDescriptor = getTypeReferenceAsString(type, typeChecker);

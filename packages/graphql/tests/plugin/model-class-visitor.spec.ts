@@ -519,6 +519,28 @@ export class ListInput {
     Field(() => Number, {})
 ], ListInput.prototype, "page", void 0);`);
   });
+
+  it('should widen the inferred type of readonly members', () => {
+    const source = `
+enum Status {
+    Enabled = 'enabled',
+    Disabled = 'disabled',
+}
+
+@InputType()
+export class ListInput {
+    readonly limit = 10;
+    readonly search = 'nest';
+    readonly descending = true;
+    readonly status = Status.Enabled;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain(
+      'return { limit: { type: () => Number }, search: { type: () => String }, descending: { type: () => Boolean }, status: { type: () => Status } };',
+    );
+  });
 });
 
 describe('API model properties: members the plugin cannot process', () => {
