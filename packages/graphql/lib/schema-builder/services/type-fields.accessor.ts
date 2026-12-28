@@ -16,7 +16,7 @@ import { cloneDefaultValue } from '../helpers/clone-default-value.helper.js';
 import { ObjectTypeMetadata } from '../metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
-import { getTypeFieldMiddleware } from '../utils/get-type-field-middleware.util.js';
+import { getTypeFieldMiddleware } from '../utils/type-field-inheritance.util.js';
 
 @Injectable()
 export class TypeFieldsAccessor {
@@ -157,7 +157,8 @@ export class TypeFieldsAccessor {
    * Returns the resolver of a property field of the `host` type. It runs the
    * global middleware, the middleware passed through the `middleware` option
    * of `@Field()`, and the middleware applied with `@UseFieldMiddleware()`,
-   * in this order.
+   * in this order. The middleware of the supertypes that declare the field too
+   * is included (see `getTypeFieldMiddleware()`).
    */
   createFieldResolver<
     TSource extends object = any,
@@ -171,9 +172,10 @@ export class TypeFieldsAccessor {
         ? cloneDefaultValue(field.options.defaultValue)
         : value;
     };
+    const { option, decorator } = getTypeFieldMiddleware(field, host);
     const middlewareFunctions = (options.fieldMiddleware || []).concat(
-      field.middleware || [],
-      getTypeFieldMiddleware(field, host),
+      option,
+      decorator,
     );
     const rootResolveFnFactory = (root: TSource) => () =>
       rootFieldResolver(root);

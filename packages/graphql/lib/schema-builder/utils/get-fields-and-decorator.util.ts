@@ -14,6 +14,7 @@ import { mergeInheritedFields } from '../helpers/merge-inherited-fields.helper.j
 import { ClassMetadata } from '../metadata/index.js';
 import { LazyMetadataStorage } from '../storages/lazy-metadata.storage.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
+import { getSupertypes } from './type-field-inheritance.util.js';
 
 /**
  * Returns the compiled field metadata of a class decorated with `@ObjectType()`,
@@ -71,6 +72,10 @@ export function getFieldsAndDecoratorForType<T>(
   if (!classMetadata) {
     throw new UnableToFindFieldsError(objType.name);
   }
+  // The mapped type helpers also read the fields that the interfaces declare
+  LazyMetadataStorage.load(getSupertypes(objType), {
+    skipFieldLazyMetadata: true,
+  });
   const inheritanceChain = [
     ...getParentClassesMetadata(objType, fieldsClassType),
     classMetadata,

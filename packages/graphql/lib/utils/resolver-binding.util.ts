@@ -17,7 +17,7 @@ import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { ObjectTypeMetadata } from '../schema-builder/metadata/object-type.metadata.js';
 import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../schema-builder/utils/get-interfaces-array.util.js';
-import { getTypeFieldMiddleware } from '../schema-builder/utils/get-type-field-middleware.util.js';
+import { getTypeFieldMiddleware } from '../schema-builder/utils/type-field-inheritance.util.js';
 import { getTypeTarget } from '../schema-builder/utils/type-target.util.js';
 import { decorateFieldResolverWithMiddleware } from './decorate-field-resolver.util.js';
 import { createResolverHostLookup } from './resolver-host-lookup.util.js';
@@ -491,7 +491,8 @@ function findFieldMetadata(
 
 /**
  * Returns the middleware that the model declares for a field with
- * "@Field({ middleware })" and "@UseFieldMiddleware()" (no global middleware).
+ * "@Field({ middleware })" and "@UseFieldMiddleware()" (no global middleware),
+ * including the middleware of the supertypes that declare the field too.
  */
 function getModelFieldMiddleware(
   metadata: ObjectTypeMetadata,
@@ -503,9 +504,9 @@ function getModelFieldMiddleware(
     fieldName,
     (property) => !isResolverOnlyField(property),
   );
-  return field
-    ? (field.middleware ?? []).concat(
-        getTypeFieldMiddleware(field, metadata.target),
-      )
-    : [];
+  if (!field) {
+    return [];
+  }
+  const { option, decorator } = getTypeFieldMiddleware(field, metadata.target);
+  return option.concat(decorator);
 }

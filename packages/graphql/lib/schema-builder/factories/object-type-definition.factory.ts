@@ -14,6 +14,7 @@ import { TypeFieldsAccessor } from '../services/type-fields.accessor.js';
 import { TypeDefinitionsStorage } from '../storages/type-definitions.storage.js';
 import { TypeMetadataStorage } from '../storages/type-metadata.storage.js';
 import { getInterfacesArray } from '../utils/get-interfaces-array.util.js';
+import { getTypeFieldExtensions } from '../utils/type-field-inheritance.util.js';
 import { setTypeTarget } from '../utils/type-target.util.js';
 import { ArgsFactory } from './args.factory.js';
 import { AstDefinitionNodeFactory } from './ast-definition-node.factory.js';
@@ -163,7 +164,7 @@ export class ObjectTypeDefinitionFactory {
           ),
           extensions: {
             complexity: field.complexity,
-            ...field.extensions,
+            ...getTypeFieldExtensions(field, metadata.target),
           },
         };
       });

@@ -45,7 +45,7 @@ class Video implements Node {
   title: string;
 }
 
-// Declares the inherited field itself.
+// Declares the inherited field itself, which keeps its middleware.
 @ObjectType({ implements: () => Node })
 class Clip implements Node {
   @Field()
@@ -121,7 +121,7 @@ describe('A type implementing an interface whose class extends an object type', 
     expect(result.data).toEqual({
       node: { id: 'masked(audited(1))', title: 'title' },
       video: { id: 'masked(audited(1))', title: 'title' },
-      clip: { id: '2', title: 'title' },
+      clip: { id: 'masked(audited(2))', title: 'title' },
     });
   });
 });

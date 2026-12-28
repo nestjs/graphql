@@ -4,6 +4,9 @@ import { TypeMetadataStorage } from '../schema-builder/storages/type-metadata.st
 /**
  * Adds arbitrary data accessible through the "extensions" property to specified field, type, or handler.
  *
+ * An object or an interface type that declares an inherited field again keeps the extensions of the
+ * inherited field, and overrides the keys that it sets itself.
+ *
  * @publicApi
  */
 export function Extensions(

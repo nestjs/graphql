@@ -153,7 +153,7 @@ describe.each([
         query: '{ payslip { owner } memo { owner } }',
       });
       expectSingleResult(response).toEqual({
-        payslip: { owner: global('payslip(resolver(value))') },
+        payslip: { owner: global('document(payslip(resolver(value)))') },
         memo: { owner: global('document(resolver(value))') },
       });
     });

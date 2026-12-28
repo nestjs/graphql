@@ -16,7 +16,10 @@ import {
 } from '../plugin/plugin-constants.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { getFieldsAndDecoratorForType } from '../schema-builder/utils/get-fields-and-decorator.util.js';
-import { applyFieldDecorators } from './type-helpers.utils.js';
+import {
+  applyFieldDecorators,
+  getSourceFieldOptions,
+} from './type-helpers.utils.js';
 
 interface PartialTypeOptions {
   decorator?: ClassDecoratorFactory;
@@ -89,7 +92,7 @@ export function PartialType<T>(
         item.typeFn();
       }
       Field(item.typeFn, {
-        ...item.options,
+        ...getSourceFieldOptions(item, classRef),
         nullable:
           item.options.nullable === 'items' ||
           item.options.nullable === 'itemsAndList'

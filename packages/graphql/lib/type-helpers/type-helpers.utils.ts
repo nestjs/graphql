@@ -1,7 +1,10 @@
-import { Directive, Extensions } from '../decorators/index.js';
+import { Directive, Extensions, FieldOptions } from '../decorators/index.js';
 import { FIELD_MIDDLEWARE_METADATA } from '../graphql.constants.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
-import { getTypeFieldMiddleware } from '../schema-builder/utils/get-type-field-middleware.util.js';
+import {
+  getTypeFieldExtensions,
+  getTypeFieldMiddleware,
+} from '../schema-builder/utils/type-field-inheritance.util.js';
 
 /**
  * Returns the middleware applied with `@UseFieldMiddleware()` to the field as
@@ -15,7 +18,23 @@ export function getSourceFieldMiddleware(
   sourceClass: Function | undefined = item.target,
 ) {
   const host = sourceClass ?? item.target;
-  return host ? getTypeFieldMiddleware(item, host) : [];
+  return host ? getTypeFieldMiddleware(item, host).decorator : [];
+}
+
+/**
+ * Returns a copy of the options of the field as seen from the class a mapped
+ * type is built from. If that class declares an inherited field again, the
+ * middleware passed through the options of the supertypes is included.
+ */
+export function getSourceFieldOptions(
+  item: PropertyMetadata,
+  sourceClass: Function,
+): FieldOptions {
+  const { option } = getTypeFieldMiddleware(item, sourceClass);
+  return {
+    ...item.options,
+    ...(option.length > 0 && { middleware: option }),
+  };
 }
 
 export function applyFieldDecorators(
@@ -23,8 +42,11 @@ export function applyFieldDecorators(
   item: PropertyMetadata,
   sourceClass?: Function,
 ) {
-  if (item.extensions && Object.keys(item.extensions).length > 0) {
-    Extensions(item.extensions)(targetClass.prototype, item.name);
+  const extensions = sourceClass
+    ? getTypeFieldExtensions(item, sourceClass)
+    : item.extensions;
+  if (extensions && Object.keys(extensions).length > 0) {
+    Extensions(extensions)(targetClass.prototype, item.name);
   }
   const middleware = getSourceFieldMiddleware(item, sourceClass);
   if (middleware.length > 0) {

@@ -13,7 +13,8 @@ import { FieldMiddleware } from '../interfaces/field-middleware.interface.js';
  *
  * When the decorator is stacked, the middleware of the lowest one runs first
  * (as with `@UseGuards()`). A subclass that decorates an inherited member
- * extends the inherited list. For field resolvers, field middleware runs before
+ * extends the inherited list, and so does a type that declares a field of an
+ * interface it implements again. For field resolvers, field middleware runs before
  * the enhancers enabled through `fieldResolverEnhancers` (guards, interceptors, filters).
  *
  * @param middleware one or more field middleware functions

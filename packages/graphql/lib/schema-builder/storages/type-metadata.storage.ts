@@ -501,12 +501,36 @@ export class TypeMetadataStorageHost {
       field.directives = this.metadataByTargetCollection
         .get(item.target)
         .fieldDirectives.getByName(field.name);
-      field.extensions = this.metadataByTargetCollection
-        .get(item.target)
-        .fieldExtensions.getByName(field.name)
-        .reduce((curr, acc) => ({ ...curr, ...acc.value }), {});
+      field.extensions = this.getFieldExtensions(item.target, field.name);
     });
     return fields;
+  }
+
+  /**
+   * The fields that an object or an interface type declares itself (not the inherited ones), with
+   * their extensions. Unlike `properties`, they can be read before the type is compiled.
+   */
+  getDeclaredFields(target: Function): PropertyMetadata[] {
+    if (!this.getObjectOrInterfaceMetadata(target)) {
+      return [];
+    }
+    return this.metadataByTargetCollection
+      .get(target)
+      .fields.getAll()
+      .map((field) => ({
+        ...field,
+        extensions: this.getFieldExtensions(target, field.name),
+      }));
+  }
+
+  private getFieldExtensions(
+    target: Function,
+    fieldName: string,
+  ): Record<string, unknown> {
+    return this.metadataByTargetCollection
+      .get(target)
+      .fieldExtensions.getByName(fieldName)
+      .reduce((curr, acc) => ({ ...curr, ...acc.value }), {});
   }
 
   private compileResolversMetadata(metadata: BaseResolverMetadata[]) {

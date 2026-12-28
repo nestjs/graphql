@@ -41,7 +41,8 @@ export type FieldOptions<T = any> = BaseTypeOptions<T> & {
    */
   complexity?: Complexity;
   /**
-   * Array of middleware to apply.
+   * Array of middleware to apply. On an object or an interface type that declares
+   * an inherited field again, it extends the middleware of the inherited field.
    */
   middleware?: FieldMiddleware[];
 };

@@ -11,7 +11,10 @@ import { MetadataLoader } from '../plugin/metadata-loader.js';
 import { MAPPED_TYPE_METADATA } from '../plugin/plugin-constants.js';
 import { PropertyMetadata } from '../schema-builder/metadata/index.js';
 import { getFieldsAndDecoratorForType } from '../schema-builder/utils/get-fields-and-decorator.util.js';
-import { applyFieldDecorators } from './type-helpers.utils.js';
+import {
+  applyFieldDecorators,
+  getSourceFieldOptions,
+} from './type-helpers.utils.js';
 
 export function PickType<T, K extends keyof T>(
   classRef: Type<T>,
@@ -55,7 +58,7 @@ export function PickType<T, K extends keyof T>(
           item.typeFn();
         }
 
-        Field(item.typeFn, { ...item.options })(
+        Field(item.typeFn, getSourceFieldOptions(item, classRef))(
           PickObjectType.prototype,
           item.name,
         );

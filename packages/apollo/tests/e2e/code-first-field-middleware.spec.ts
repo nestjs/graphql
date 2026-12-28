@@ -84,7 +84,7 @@ describe('@UseFieldMiddleware()', () => {
     it('should keep the middleware of a model field overridden by an interface field resolver', async () => {
       const data = await query(app, '{ payslip { owner } memo { owner } }');
       expect(data).toEqual({
-        payslip: { owner: 'payslip(resolver(value))' },
+        payslip: { owner: 'document(payslip(resolver(value)))' },
         memo: { owner: 'document(resolver(value))' },
       });
     });
@@ -164,7 +164,7 @@ describe('@UseFieldMiddleware()', () => {
       );
       expect(data).toEqual({
         item: { overridden: 'global(option(decorator(resolver(value))))' },
-        payslip: { owner: 'global(payslip(resolver(value)))' },
+        payslip: { owner: 'global(document(payslip(resolver(value))))' },
         memo: { owner: 'global(document(resolver(value)))' },
       });
     });

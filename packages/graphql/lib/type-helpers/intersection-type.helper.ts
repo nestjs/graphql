@@ -15,6 +15,7 @@ import { getFieldsAndDecoratorForType } from '../schema-builder/utils/get-fields
 import {
   applyFieldDecorators,
   getSourceFieldMiddleware,
+  getSourceFieldOptions,
 } from './type-helpers.utils.js';
 
 /**
@@ -144,11 +145,11 @@ export function IntersectionType<A, B>(
         item.typeFn,
         sharedItem
           ? intersectFieldOptions(
-              item.options,
-              sharedItem.options,
+              getSourceFieldOptions(item, classARef),
+              getSourceFieldOptions(sharedItem, classBRef),
               decoratorB === InputType,
             )
-          : { ...item.options },
+          : getSourceFieldOptions(item, classARef),
       )(IntersectionObjectType.prototype, item.name);
       applyFieldDecorators(IntersectionObjectType, item, classARef);
 
@@ -166,7 +167,7 @@ export function IntersectionType<A, B>(
     fieldsB
       .filter((item) => !fieldsAByName.has(item.name))
       .forEach((item) => {
-        Field(item.typeFn, { ...item.options })(
+        Field(item.typeFn, getSourceFieldOptions(item, classBRef))(
           IntersectionObjectType.prototype,
           item.name,
         );
