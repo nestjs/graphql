@@ -6,6 +6,7 @@ import {
   GraphQLInputObjectType,
   GraphQLInterfaceType,
   GraphQLObjectType,
+  isRequiredInputField,
 } from 'graphql';
 import { BuildSchemaOptions } from '../../interfaces/index.js';
 import { decorateFieldResolverWithMiddleware } from '../../utils/decorate-field-resolver.util.js';
@@ -39,7 +40,12 @@ export class TypeFieldsAccessor {
       fieldsConfig[key] = {
         type: targetField.type,
         description: targetField.description,
-        deprecationReason: targetField.deprecationReason,
+        // A required input field cannot be deprecated, but the parent may be
+        // an input made from an object type (e.g. with `OmitType()`), whose
+        // required fields can
+        deprecationReason: isRequiredInputField(targetField)
+          ? undefined
+          : targetField.deprecationReason,
         defaultValue: targetField.defaultValue,
         astNode: targetField.astNode,
         extensions: targetField.extensions,
