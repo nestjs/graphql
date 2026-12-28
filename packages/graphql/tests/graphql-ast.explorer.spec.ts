@@ -135,6 +135,78 @@ describe('GraphQLAstExplorer', () => {
       expect(text).toContain('/** The color red. */');
     });
 
+    it('should emit valid parameters when an optional argument precedes a required one', async () => {
+      const astExplorer = new GraphQLAstExplorer();
+
+      const document = gql`
+        type Query {
+          search(
+            cursor: String
+            limit: Int!
+            query: String
+            teamId: ID!
+          ): [String!]!
+        }
+      `;
+
+      const sourceFile = await astExplorer.explore(
+        document,
+        '/dev/null',
+        'interface',
+        {},
+      );
+
+      const queryType = (sourceFile.getStructure().statements as any[]).find(
+        (statement) => statement.name === 'IQuery',
+      );
+      const searchMethod = queryType.methods.find(
+        (method: any) => method.name === 'search',
+      );
+      const parameters = Object.fromEntries(
+        searchMethod.parameters.map((param: any) => [param.name, param]),
+      );
+
+      expect(parameters.cursor.hasQuestionToken).toBe(false);
+      expect(parameters.cursor.type).toBe('Nullable<string> | undefined');
+      expect(parameters.limit.hasQuestionToken).toBe(false);
+      expect(parameters.limit.type).toBe('number');
+      expect(parameters.query.hasQuestionToken).toBe(false);
+      expect(parameters.query.type).toBe('Nullable<string> | undefined');
+      expect(parameters.teamId.hasQuestionToken).toBe(false);
+      expect(parameters.teamId.type).toBe('string');
+    });
+
+    it('should keep trailing optional arguments question-marked', async () => {
+      const astExplorer = new GraphQLAstExplorer();
+
+      const document = gql`
+        type Query {
+          users(limit: Int!, cursor: String): [String!]!
+        }
+      `;
+
+      const sourceFile = await astExplorer.explore(
+        document,
+        '/dev/null',
+        'interface',
+        {},
+      );
+
+      const queryType = (sourceFile.getStructure().statements as any[]).find(
+        (statement) => statement.name === 'IQuery',
+      );
+      const usersMethod = queryType.methods.find(
+        (method: any) => method.name === 'users',
+      );
+      const parameters = Object.fromEntries(
+        usersMethod.parameters.map((param: any) => [param.name, param]),
+      );
+
+      expect(parameters.limit.hasQuestionToken).toBe(false);
+      expect(parameters.cursor.hasQuestionToken).toBe(true);
+      expect(parameters.cursor.type).toBe('Nullable<string>');
+    });
+
     it('should escape comment terminators in emitted descriptions', async () => {
       const astExplorer = new GraphQLAstExplorer();
 

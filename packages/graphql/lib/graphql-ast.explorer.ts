@@ -467,7 +467,7 @@ export class GraphQLAstExplorer {
     if (!inputs) {
       return [];
     }
-    return inputs
+    const parameters = inputs
       .map((element) => {
         const { name, required } = this.getFieldTypeDefinition(
           element.type,
@@ -485,6 +485,19 @@ export class GraphQLAstExplorer {
         };
       })
       .filter(Boolean) as ParameterDeclarationStructure[];
+
+    let hasRequiredAfter = false;
+    for (let i = parameters.length - 1; i >= 0; i--) {
+      const parameter = parameters[i];
+      if (!parameter.hasQuestionToken) {
+        hasRequiredAfter = true;
+      } else if (hasRequiredAfter) {
+        parameter.type = `${parameter.type} | undefined`;
+        parameter.hasQuestionToken = false;
+      }
+    }
+
+    return parameters;
   }
 
   toScalarDefinitionStructure(
