@@ -488,6 +488,37 @@ export class ClassA {
     expect(actual).toContain('multipleEnum: { type: () => MultipleEnum }');
     expect(actual).toContain('singleEnum: { type: () => SingleEnum }');
   });
+
+  it('should use the inferred type of members without a type annotation', () => {
+    const source = `
+enum Status {
+    Enabled = 'enabled',
+    Disabled = 'disabled',
+}
+
+@InputType()
+export class ListInput {
+    limit = 10;
+    search = '';
+    descending = false;
+    since = new Date();
+    tags = ['nest'];
+    status = Status.Enabled;
+    get offset() { return this.limit * 2; }
+
+    @Field()
+    page = 1;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain(
+      'return { limit: { type: () => Number }, search: { type: () => String }, descending: { type: () => Boolean }, since: { type: () => Date }, tags: { type: () => [String] }, status: { type: () => Status }, offset: { type: () => Number } };',
+    );
+    expect(actual).toContain(`__decorate([
+    Field(() => Number, {})
+], ListInput.prototype, "page", void 0);`);
+  });
 });
 
 describe('API model properties: members the plugin cannot process', () => {
