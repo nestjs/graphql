@@ -95,9 +95,14 @@ export class ModelClassVisitor {
         ts.isClassDeclaration(node) &&
         hasDecorators(decorators, CLASS_DECORATORS)
       ) {
-        const isExported = node.modifiers?.some(
+        const hasExportModifier = node.modifiers?.some(
           (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
         );
+        const exportStatementName =
+          pluginOptions.readonly && !hasExportModifier
+            ? this.getExportStatementName(node, sourceFile, typeChecker)
+            : undefined;
+        const isExported = hasExportModifier || !!exportStatementName;
         if (pluginOptions.readonly && !isExported) {
           if (pluginOptions.debug) {
             pluginDebugLogger.debug(
@@ -142,7 +147,8 @@ export class ModelClassVisitor {
           this._fileOutputExtensions[filePath] = pluginOptions.esmCompatible
             ? getOutputExtension(sourceFile.fileName)
             : '';
-          const attributeKey = node.name.getText();
+          // `MetadataLoader` applies the entry to the module export of this name.
+          const attributeKey = exportStatementName ?? node.name.getText();
           this._collectedMetadata[filePath][attributeKey] = safelyMergeObjects(
             factory,
             metadata,
@@ -171,6 +177,38 @@ export class ModelClassVisitor {
       }
     };
     return ts.visitNode(sourceFile, visitNode);
+  }
+
+  /**
+   * Returns the name a class without the `export` modifier is exported under
+   * by an export statement (`export { A }`, `export { A as B }`,
+   * `export default A`), or `undefined` when the module does not export it.
+   * A default export is named after the class, which is how `MetadataLoader`
+   * finds it.
+   */
+  private getExportStatementName(
+    node: ts.ClassDeclaration,
+    sourceFile: ts.SourceFile,
+    typeChecker: ts.TypeChecker,
+  ): string | undefined {
+    const moduleSymbol = typeChecker.getSymbolAtLocation(sourceFile);
+    const classSymbol = node.name && typeChecker.getSymbolAtLocation(node.name);
+    if (!moduleSymbol || !classSymbol) {
+      return undefined;
+    }
+    const exportNames = typeChecker
+      .getExportsOfModule(moduleSymbol)
+      .filter(
+        (symbol) =>
+          (symbol.flags & ts.SymbolFlags.Alias
+            ? typeChecker.getAliasedSymbol(symbol)
+            : symbol) === classSymbol,
+      )
+      .map((symbol) => symbol.name);
+    if (exportNames.length === 0) {
+      return undefined;
+    }
+    return exportNames.find((name) => name !== 'default') ?? node.name.text;
   }
 
   private addDescriptionToClassDecorators(
