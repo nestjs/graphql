@@ -496,22 +496,34 @@ export class GraphQLAstExplorer {
       return undefined;
     }
 
+    const getMapping = (scalar: string) => {
+      const typeMapping = options.customScalarTypeMapping?.[scalar];
+      return typeof typeMapping === 'string' ? typeMapping : typeMapping?.name;
+    };
     const isDate = name === 'Date';
-    const typeMapping = options.customScalarTypeMapping?.[name];
-    const mappedTypeName =
-      (typeof typeMapping === 'string' ? typeMapping : typeMapping?.name) ??
-      (isDate ? 'Date' : undefined);
+    let mappedTypeName =
+      getMapping(name) ?? (isDate ? 'Date' : options.defaultScalarType);
 
     const transformedName = this.getTransformedTypeName(name, options);
     // "Date" refers to the built-in type, unless it is renamed or mapped to another type
     if (isDate && mappedTypeName === transformedName) {
       return undefined;
     }
+    // "type Date" hides the built-in type from the mappings that refer to it
+    if (
+      (getMapping('Date') ?? 'Date') !== 'Date' &&
+      this.getTransformedTypeName('Date', options) === 'Date'
+    ) {
+      mappedTypeName = mappedTypeName?.replace(
+        /(?<![\w$.])Date(?![\w$])/g,
+        'globalThis.Date',
+      );
+    }
 
     return {
       kind: tsMorphLib.StructureKind.TypeAlias,
       name: transformedName,
-      type: mappedTypeName ?? options.defaultScalarType ?? 'any',
+      type: mappedTypeName ?? 'any',
       isExported: true,
       docs: this.getDescriptionDocs(item, options),
     };

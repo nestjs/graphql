@@ -243,6 +243,31 @@ describe('GraphQLAstExplorer', () => {
         expect(definitions).toContain('export type Date = string;');
       });
 
+      it('should keep the built-in "Date" for the mappings that refer to it', async () => {
+        const sourceFile = await new GraphQLAstExplorer().explore(
+          gql`
+            scalar Date
+            scalar DateTime
+          `,
+          '/dev/null',
+          'interface',
+          {
+            customScalarTypeMapping: {
+              Date: 'Date | string',
+              DateTime: 'Date',
+            },
+          },
+        );
+        const definitions = sourceFile.getFullText();
+
+        expect(definitions).toContain(
+          'export type Date = globalThis.Date | string;',
+        );
+        expect(definitions).toContain(
+          'export type DateTime = globalThis.Date;',
+        );
+      });
+
       it('should not declare a type that refers to itself', async () => {
         const definitions = await generate({
           customScalarTypeMapping: { Date },
