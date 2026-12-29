@@ -4477,10 +4477,10 @@ graphql-ws@^6.0.6:
   resolved "https://registry.yarnpkg.com/graphql-ws/-/graphql-ws-6.0.8.tgz#6712bb9da8462937e92343e3146726f89424df68"
   integrity sha512-m3EOaNsUBXwAnkBWbzPfe0Nq8pXUfxsWnolC54sru3FzHvhTZL0Ouf/BoQsaGAXqM+YPerXOJ47BUnmgmoupCw==
 
-graphql@16.15.0, graphql@^16.12.0, graphql@^16.6.0:
-  version "16.15.0"
-  resolved "https://registry.yarnpkg.com/graphql/-/graphql-16.15.0.tgz#9e87af2e3adb6808cf3bde1c4f0bbfa675b4bac1"
-  integrity sha512-32kz9FecohDiC/tgcViwnRXM7HFBVTPiW7pHO+DikKOI5KjhU/jNULOReXsrFqt2WAYbE9xFXsTffJw6iTO8qw==
+graphql@17.2.0, graphql@^16.12.0, graphql@^16.6.0:
+  version "17.2.0"
+  resolved "https://registry.yarnpkg.com/graphql/-/graphql-17.2.0.tgz#16114a6905430c2c6a20093cf817ea6bbe1a29bd"
+  integrity sha512-lK/IAo0D0XU7U9cdLRhPtcNT1YzqSf1F4sutsrZhYNDe/pro6sRWk3gWGX6bhximts3AVh7Td1sPoMNSr+w1/w==
 
 handlebars@4.7.10:
   version "4.7.10"
