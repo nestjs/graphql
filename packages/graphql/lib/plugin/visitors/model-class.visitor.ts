@@ -547,7 +547,8 @@ export class ModelClassVisitor {
           undefined,
           this.getTypeUsingTypeChecker(
             f,
-            node.type,
+            // Without a type annotation, the type is the inferred one
+            node.type ?? node,
             typeChecker,
             hostFilename,
             pluginOptions,
@@ -573,12 +574,12 @@ export class ModelClassVisitor {
 
   private getTypeUsingTypeChecker(
     f: ts.NodeFactory,
-    node: ts.TypeNode,
+    node: ts.TypeNode | ts.PropertyDeclaration | ts.GetAccessorDeclaration,
     typeChecker: ts.TypeChecker,
     hostFilename: string,
     options: PluginOptions,
   ) {
-    if (node && ts.isUnionTypeNode(node)) {
+    if (ts.isUnionTypeNode(node)) {
       // Only the null and undefined members themselves: an alias such as `Maybe<T> = T | undefined` is a type
       const remainingTypes = node.types.filter((item) => {
         const type = typeChecker.getTypeAtLocation(item);
@@ -599,9 +600,13 @@ export class ModelClassVisitor {
       }
     }
 
-    const type = typeChecker.getTypeAtLocation(node);
+    let type = typeChecker.getTypeAtLocation(node);
     if (!type) {
       return undefined;
+    }
+    if (!ts.isTypeNode(node)) {
+      // The inferred type of "readonly limit = 10" is the literal 10
+      type = typeChecker.getBaseTypeOfLiteralType(type);
     }
 
     const typeReferenceDescriptor = getTypeReferenceAsString(type, typeChecker);
