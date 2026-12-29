@@ -177,27 +177,11 @@ export function replaceImportPath(
       ? './' + relativePath
       : relativePath;
 
-  const nodeModulesText = 'node_modules';
-  const nodeModulePos = relativePath.indexOf(nodeModulesText);
-  const isBareSpecifier = nodeModulePos >= 0;
-  if (isBareSpecifier) {
-    relativePath = relativePath.slice(
-      nodeModulePos + nodeModulesText.length + 1, // slash
-    );
-
-    const typesText = '@types';
-    const typesPos = relativePath.indexOf(typesText);
-    if (typesPos >= 0) {
-      relativePath = relativePath.slice(
-        typesPos + typesText.length + 1, //slash
-      );
-    }
-
-    const indexText = '/index';
-    const indexPos = relativePath.indexOf(indexText);
-    if (indexPos >= 0) {
-      relativePath = relativePath.slice(0, indexPos);
-    }
+  const nodeModulesMatch = /^(?:.*\/)?node_modules\/(.+)$/.exec(relativePath);
+  if (nodeModulesMatch) {
+    relativePath = nodeModulesMatch[1]
+      .replace(/^@types\//, '')
+      .replace(/\/index$/, '');
   } else if (options.esmCompatible) {
     // Relative specifiers must carry the output extension to resolve under ESM
     relativePath += getOutputExtension(fileName);

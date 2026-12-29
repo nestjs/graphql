@@ -67,6 +67,60 @@ describe('plugin-utils', () => {
           importPath: 'dependency',
         });
       });
+
+      it('should keep path segments containing "index" when not ending in "/index"', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/node_modules/dependency/indexed-store/author.model").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference:
+            'require("dependency/indexed-store/author.model").Author',
+          importPath: 'dependency/indexed-store/author.model',
+        });
+      });
+
+      it('should keep path segments containing "@types" when not a "@types/" scope', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/node_modules/dependency/@types-helper/author.model").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference:
+            'require("dependency/@types-helper/author.model").Author',
+          importPath: 'dependency/@types-helper/author.model',
+        });
+      });
+
+      it('should keep relative paths containing "node_modules" as part of a segment name', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/my_node_modules/author.model").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'require("./my_node_modules/author.model").Author',
+          importPath: './my_node_modules/author.model',
+        });
+      });
+
+      it('should resolve nested node_modules paths to the innermost package', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/node_modules/.pnpm/dependency@1.0.0/node_modules/dependency/author.model").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'require("dependency/author.model").Author',
+          importPath: 'dependency/author.model',
+        });
+      });
     });
 
     describe('when "esmCompatible" is true', () => {
@@ -104,6 +158,21 @@ describe('plugin-utils', () => {
         expect(actual).toStrictEqual({
           typeReference: '(await import("dependency/author.model")).Author',
           importPath: 'dependency/author.model',
+          typeName: 'Author',
+        });
+      });
+
+      it('should append an extension to relative paths containing "node_modules" in a segment name', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/my_node_modules/author.model").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false, esmCompatible: true },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference:
+            '(await import("./my_node_modules/author.model.js")).Author',
+          importPath: './my_node_modules/author.model.js',
           typeName: 'Author',
         });
       });
