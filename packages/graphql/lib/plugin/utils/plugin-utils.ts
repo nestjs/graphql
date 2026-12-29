@@ -10,6 +10,7 @@ import {
   isBoolean,
   isEnum,
   isInterface,
+  isNull,
   isNumber,
   isString,
   isStringLiteral,
@@ -25,7 +26,8 @@ export function getTypeReferenceAsString(
   arrayDepth?: number;
 } {
   if (isArray(type)) {
-    const arrayType = getTypeArguments(type)[0];
+    // The nullability of the items is not part of their type reference
+    const arrayType = typeChecker.getNonNullableType(getTypeArguments(type)[0]);
     const { typeName, arrayDepth: depth } = getTypeReferenceAsString(
       arrayType,
       typeChecker,
@@ -109,6 +111,24 @@ export function getTypeReferenceAsString(
   } catch {
     return { typeName: 'Object', arrayDepth };
   }
+}
+
+/**
+ * Whether the type is an array with items that can be `null`, at any depth.
+ */
+export function hasNullableItems(
+  type: ts.Type,
+  typeChecker: ts.TypeChecker,
+): boolean {
+  type = typeChecker.getNonNullableType(type);
+  if (isPromiseOrObservable(type)) {
+    return hasNullableItems(getTypeArguments(type)[0], typeChecker);
+  }
+  if (!isArray(type)) {
+    return false;
+  }
+  const itemType = getTypeArguments(type)[0];
+  return isNull(itemType) || hasNullableItems(itemType, typeChecker);
 }
 
 /**
