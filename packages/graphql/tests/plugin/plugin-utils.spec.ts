@@ -109,7 +109,7 @@ describe('plugin-utils', () => {
         });
       });
 
-      it('should resolve nested node_modules paths to the innermost package', () => {
+      it('should keep the full path of a nested package', () => {
         const actual = replaceImportPath(
           'import("/root/project/src/node_modules/.pnpm/dependency@1.0.0/node_modules/dependency/author.model").Author',
           '/root/project/src/post.model.ts',
@@ -117,8 +117,23 @@ describe('plugin-utils', () => {
         );
 
         expect(actual).toStrictEqual({
-          typeReference: 'require("dependency/author.model").Author',
-          importPath: 'dependency/author.model',
+          typeReference:
+            'require(".pnpm/dependency@1.0.0/node_modules/dependency/author.model").Author',
+          importPath:
+            '.pnpm/dependency@1.0.0/node_modules/dependency/author.model',
+        });
+      });
+
+      it('should shorten the path of a nested @types package', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/node_modules/.pnpm/@types+dependency@1.0.0/node_modules/@types/dependency/index").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'require("dependency").Author',
+          importPath: 'dependency',
         });
       });
     });
@@ -158,6 +173,20 @@ describe('plugin-utils', () => {
         expect(actual).toStrictEqual({
           typeReference: '(await import("dependency/author.model")).Author',
           importPath: 'dependency/author.model',
+          typeName: 'Author',
+        });
+      });
+
+      it('should use the name of a nested package', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/node_modules/.pnpm/dependency@1.0.0/node_modules/dependency/index").Author',
+          '/root/project/src/post.model.ts',
+          { readonly: false, esmCompatible: true },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: '(await import("dependency")).Author',
+          importPath: 'dependency',
           typeName: 'Author',
         });
       });

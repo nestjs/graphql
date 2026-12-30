@@ -177,10 +177,15 @@ export function replaceImportPath(
       ? './' + relativePath
       : relativePath;
 
-  const nodeModulesMatch = /^(?:.*\/)?node_modules\/(.+)$/.exec(relativePath);
+  // A nested package may not resolve by its name, but "require" loads its full
+  // path. An ES module cannot import a path such as ".pnpm/...".
+  const nodeModulesPattern = options.esmCompatible
+    ? /^(?:.*\/)?node_modules\/(.+)$/
+    : /^(?:.*?\/)?node_modules\/(.+)$/;
+  const nodeModulesMatch = nodeModulesPattern.exec(relativePath);
   if (nodeModulesMatch) {
     relativePath = nodeModulesMatch[1]
-      .replace(/^@types\//, '')
+      .replace(/^(?:.*\/node_modules\/)?@types\//, '')
       .replace(/\/index$/, '');
   } else if (options.esmCompatible) {
     // Relative specifiers must carry the output extension to resolve under ESM
