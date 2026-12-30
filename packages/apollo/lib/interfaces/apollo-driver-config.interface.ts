@@ -1,4 +1,7 @@
-import { ApolloServerOptionsWithTypeDefs } from '@apollo/server';
+import {
+  ApolloServerOptionsWithTypeDefs,
+  ApolloServerPlugin,
+} from '@apollo/server';
 import {
   GqlModuleAsyncOptions,
   GqlModuleOptions,
@@ -6,6 +9,31 @@ import {
   SubscriptionConfig,
 } from '@nestjs/graphql';
 import { GraphiQLOptions } from '../graphiql/interfaces/graphiql-options.interface.js';
+
+type RequestContextHook =
+  | 'requestDidStart'
+  | 'unexpectedErrorProcessingRequest';
+
+/**
+ * An Apollo Server plugin, typed by either build of `@apollo/server`.
+ *
+ * In a CommonJS application, TypeScript reads the CommonJS typings of
+ * `@apollo/server`, while this package reads the ES module ones. The request
+ * context holds a `HeaderMap`, a class with a private member, so the hooks that
+ * receive the context have unrelated types in the two builds. They can
+ * therefore be any function. That function type is overloaded because
+ * TypeScript then leaves it out when it infers the parameters of an inline hook.
+ *
+ * @publicApi
+ */
+export type ApolloDriverPlugin = Omit<
+  ApolloServerPlugin<any>,
+  RequestContextHook
+> & {
+  [Hook in RequestContextHook]?:
+    | ApolloServerPlugin<any>[Hook]
+    | { (...args: any[]): any; <T>(...args: any[]): any };
+};
 
 /**
  *  @publicApi
@@ -23,10 +51,15 @@ export interface ServerRegistration {
 export interface ApolloDriverConfig
   extends Omit<
       ApolloServerOptionsWithTypeDefs<any>,
-      'typeDefs' | 'schema' | 'resolvers' | 'gateway'
+      'typeDefs' | 'schema' | 'resolvers' | 'gateway' | 'plugins'
     >,
     ServerRegistration,
     GqlModuleOptions {
+  /**
+   * Apollo Server plugins.
+   */
+  plugins?: ApolloDriverPlugin[];
+
   /**
    * If enabled, graphql-ws will be automatically registered.
    * @see subscriptions for what applies to the operations it serves.
