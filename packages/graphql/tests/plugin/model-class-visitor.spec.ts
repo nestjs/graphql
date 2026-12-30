@@ -814,7 +814,6 @@ export class InviteInput {
       'nullableNames: { nullable: "itemsAndList", type: () => [String] }',
     );
     expect(actual).toContain('Field(() => [String], { nullable: "items" })');
-    // The type written in the decorator is left alone
     expect(actual).toContain(`__decorate([
     Field(() => [String], {})
 ], InviteInput.prototype, "explicitTags", void 0);`);

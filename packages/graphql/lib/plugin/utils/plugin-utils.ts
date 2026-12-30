@@ -26,7 +26,6 @@ export function getTypeReferenceAsString(
   arrayDepth?: number;
 } {
   if (isArray(type)) {
-    // The nullability of the items is not part of their type reference
     const arrayType = typeChecker.getNonNullableType(getTypeArguments(type)[0]);
     const { typeName, arrayDepth: depth } = getTypeReferenceAsString(
       arrayType,
@@ -113,9 +112,6 @@ export function getTypeReferenceAsString(
   }
 }
 
-/**
- * Whether the type is an array with items that can be `null`, at any depth.
- */
 export function hasNullableItems(
   type: ts.Type,
   typeChecker: ts.TypeChecker,
