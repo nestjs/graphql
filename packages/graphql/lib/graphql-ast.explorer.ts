@@ -113,6 +113,7 @@ export interface DefinitionsGeneratorOptions {
 @Injectable()
 export class GraphQLAstExplorer {
   private readonly root = ['Query', 'Mutation', 'Subscription'];
+  private typeNamesToKeep = new Set<string>();
 
   async explore(
     documentNode: DocumentNode,
@@ -139,6 +140,18 @@ export class GraphQLAstExplorer {
     let { definitions } = documentNode;
     definitions = [...definitions].sort((left, right) =>
       left.kind.localeCompare(right.kind),
+    );
+
+    // These are declared with the name from the schema, all other types are capitalized
+    this.typeNamesToKeep = new Set(
+      definitions
+        .filter(
+          ({ kind }) =>
+            kind === 'ScalarTypeDefinition' ||
+            kind === 'EnumTypeDefinition' ||
+            kind === 'UnionTypeDefinition',
+        )
+        .map((item) => getNodeName(item)),
     );
 
     const fileStructure = tsFile.getStructure();
@@ -278,18 +291,14 @@ export class GraphQLAstExplorer {
         (parentStructure as ClassDeclarationStructure).implements = interfaces
           .map((element) => {
             const interfaceName = getNodeName(element);
-            return interfaceName
-              ? this.getTransformedTypeName(interfaceName, options)
-              : null;
+            return interfaceName ? this.getType(interfaceName, options) : null;
           })
           .filter(Boolean);
       } else {
         parentStructure.extends = interfaces
           .map((element) => {
             const interfaceName = getNodeName(element);
-            return interfaceName
-              ? this.getTransformedTypeName(interfaceName, options)
-              : null;
+            return interfaceName ? this.getType(interfaceName, options) : null;
           })
           .filter(Boolean);
       }
@@ -445,7 +454,9 @@ export class GraphQLAstExplorer {
       return defaults[typeName];
     }
     const transformedName = this.getTransformedTypeName(typeName, options);
-    return upperFirst(transformedName);
+    return this.typeNamesToKeep.has(typeName)
+      ? transformedName
+      : upperFirst(transformedName);
   }
 
   getDefaultTypes(options: DefinitionsGeneratorOptions): {
@@ -589,7 +600,7 @@ export class GraphQLAstExplorer {
     const types: string[] = item.types
       .map((value) => {
         const typeName = getNodeName(value);
-        return typeName ? this.getTransformedTypeName(typeName, options) : null;
+        return typeName ? this.getType(typeName, options) : null;
       })
       .filter(Boolean) as string[];
 

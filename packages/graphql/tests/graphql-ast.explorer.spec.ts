@@ -272,6 +272,74 @@ describe('GraphQLAstExplorer', () => {
       expect(getTypenameField('IQuery').type).toBe("'Query'");
     });
 
+    describe('when the schema has lowercase type names', () => {
+      const document = gql`
+        scalar timestamptz
+
+        enum sort_order {
+          asc
+          desc
+        }
+
+        interface animal {
+          createdAt: timestamptz!
+        }
+
+        type cat implements animal {
+          createdAt: timestamptz!
+        }
+
+        type dog implements animal {
+          createdAt: timestamptz!
+        }
+
+        union pet = cat | dog
+
+        input pets_filter {
+          order: sort_order
+        }
+
+        type Query {
+          pets(filter: pets_filter!): [pet!]!
+        }
+      `;
+
+      it.each<[string, DefinitionsGeneratorOptions]>([
+        ['by default', {}],
+        ['when "enumsAsTypes" is enabled', { enumsAsTypes: true }],
+        ['when "typeName" is used', { typeName: (name) => `my_${name}` }],
+      ])('should only refer to types it declares %s', async (_, options) => {
+        const sourceFile = await new GraphQLAstExplorer().explore(
+          document,
+          'graphql.ts',
+          'class',
+          options,
+        );
+        const diagnostics = sourceFile
+          .getPreEmitDiagnostics()
+          .map((diagnostic) => diagnostic.getMessageText());
+
+        expect(diagnostics).toEqual([]);
+      });
+
+      it('should keep the names of scalars, enums, and unions', async () => {
+        const sourceFile = await new GraphQLAstExplorer().explore(
+          document,
+          '/dev/null',
+          'class',
+          {},
+        );
+        const definitions = sourceFile.getFullText();
+
+        expect(definitions).toContain('export type timestamptz = any;');
+        expect(definitions).toContain('createdAt: timestamptz;');
+        expect(definitions).toContain('export enum sort_order {');
+        expect(definitions).toContain('order?: Nullable<sort_order>;');
+        expect(definitions).toContain('export type pet = Cat | Dog;');
+        expect(definitions).toContain('pets(filter: Pets_filter): pet[]');
+      });
+    });
+
     describe('when the schema declares a "Date" scalar', () => {
       const document = gql`
         scalar Date
