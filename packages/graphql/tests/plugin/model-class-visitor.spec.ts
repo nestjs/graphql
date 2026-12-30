@@ -748,6 +748,78 @@ export class InviteInput {
   });
 });
 
+describe('API model properties: arrays of nullable items', () => {
+  it('should keep the item type and mark the items as nullable', () => {
+    const source = `
+enum Status {
+    ENABLED,
+    DISABLED
+}
+
+@InputType()
+export class Guest {
+    name: string;
+}
+
+@InputType()
+export class InviteInput {
+    names: (string | null)[];
+    flags: Array<boolean | null>;
+    dates: readonly (Date | null)[];
+    statuses: (Status | null)[];
+    guests: (Guest | null)[];
+    mixed: (string | null | undefined)[];
+    matrix: (string | null)[][];
+    lazyNames: Promise<(string | null)[]>;
+    optionalNames?: (string | null)[];
+    nullableNames: (string | null)[] | null;
+
+    @Field()
+    tags: (string | null)[];
+
+    @Field(() => [String])
+    explicitTags: (string | null)[];
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain(
+      'names: { nullable: "items", type: () => [String] }',
+    );
+    expect(actual).toContain(
+      'flags: { nullable: "items", type: () => [Boolean] }',
+    );
+    expect(actual).toContain(
+      'dates: { nullable: "items", type: () => [Date] }',
+    );
+    expect(actual).toContain(
+      'statuses: { nullable: "items", type: () => [Status] }',
+    );
+    expect(actual).toMatch(
+      /guests: \{ nullable: "items", type: \(\) => \[(\w+\.)?Guest\] \}/,
+    );
+    expect(actual).toContain(
+      'mixed: { nullable: "items", type: () => [String] }',
+    );
+    expect(actual).toContain(
+      'matrix: { nullable: "items", type: () => [[String]] }',
+    );
+    expect(actual).toContain(
+      'lazyNames: { nullable: "items", type: () => [String] }',
+    );
+    expect(actual).toContain(
+      'optionalNames: { nullable: "itemsAndList", type: () => [String] }',
+    );
+    expect(actual).toContain(
+      'nullableNames: { nullable: "itemsAndList", type: () => [String] }',
+    );
+    expect(actual).toContain('Field(() => [String], { nullable: "items" })');
+    expect(actual).toContain(`__decorate([
+    Field(() => [String], {})
+], InviteInput.prototype, "explicitTags", void 0);`);
+  });
+});
+
 describe('API model properties: readonly arrays', () => {
   it('should type readonly arrays like mutable ones', () => {
     const source = `

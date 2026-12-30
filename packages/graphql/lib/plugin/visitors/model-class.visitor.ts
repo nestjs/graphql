@@ -8,6 +8,7 @@ import {
   InterfaceType,
   ObjectType,
 } from '../../decorators/index.js';
+import { NullableList } from '../../interfaces/base-type-options.interface.js';
 import { PluginOptions } from '../merge-options.js';
 import { METADATA_FACTORY_NAME } from '../plugin-constants.js';
 import { pluginDebugLogger } from '../plugin-debug-logger.js';
@@ -34,6 +35,7 @@ import {
   convertPath,
   getOutputExtension,
   getTypeReferenceAsString,
+  hasNullableItems,
 } from '../utils/plugin-utils.js';
 import { typeReferenceToIdentifier } from '../utils/type-reference-to-identifier.util.js';
 
@@ -573,8 +575,12 @@ export class ModelClassVisitor {
     const type = typeChecker.getTypeAtLocation(node);
     const isNullable =
       !!node.questionToken || isNull(type) || isUndefined(type);
+    let nullable: boolean | NullableList | undefined = isNullable || undefined;
 
     if (!typeArrowFunction) {
+      if (hasNullableItems(type, typeChecker)) {
+        nullable = isNullable ? 'itemsAndList' : 'items';
+      }
       typeArrowFunction =
         typeArrowFunction ||
         f.createArrowFunction(
@@ -603,7 +609,7 @@ export class ModelClassVisitor {
       : undefined;
 
     return {
-      nullable: isNullable || undefined,
+      nullable,
       type: typeArrowFunction,
       description,
       deprecationReason,
