@@ -156,6 +156,19 @@ export function stripImportAttributes(typeReference: string) {
   return typeReference.replace(IMPORT_ATTRIBUTES_REGEX, '');
 }
 
+/**
+ * TypeScript escapes the non-ASCII characters of a file path when it prints a
+ * type reference, e.g. `import("C:/Users/Jos\u00E9/app/src/cat.model").Cat`.
+ * They must be decoded before the path is compared with other file paths.
+ */
+const UNICODE_ESCAPE_REGEX = /\\u([0-9A-F]{4})/g;
+
+export function decodeUnicodeEscapes(typeReference: string) {
+  return typeReference.replace(UNICODE_ESCAPE_REGEX, (_, codeUnit: string) =>
+    String.fromCharCode(parseInt(codeUnit, 16)),
+  );
+}
+
 export function getOutputExtension(fileName: string) {
   if (fileName.endsWith('.mts')) {
     return '.mjs';
@@ -174,7 +187,7 @@ export function replaceImportPath(
   if (!typeReference.includes('import(')) {
     return { typeReference, importPath: null };
   }
-  typeReference = stripImportAttributes(typeReference);
+  typeReference = decodeUnicodeEscapes(stripImportAttributes(typeReference));
 
   let importPath = /\("([^)]).+(")/.exec(typeReference)[0];
   if (!importPath) {
