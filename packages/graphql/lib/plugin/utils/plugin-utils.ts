@@ -53,7 +53,7 @@ export function getTypeReferenceAsString(
   if (isPromiseOrObservable(type)) {
     const typeArguments = getTypeArguments(type);
     const elementType = getTypeReferenceAsString(
-      head(typeArguments),
+      typeChecker.getNonNullableType(head(typeArguments)),
       typeChecker,
       arrayDepth,
     );
@@ -125,6 +125,18 @@ export function hasNullableItems(
   }
   const itemType = getTypeArguments(type)[0];
   return isNull(itemType) || hasNullableItems(itemType, typeChecker);
+}
+
+/**
+ * Whether the type is a promise of a value that can be null, such as the lazy
+ * relation `Promise<Cat | null>`.
+ */
+export function resolvesToNull(
+  type: ts.Type,
+  typeChecker: ts.TypeChecker,
+): boolean {
+  type = typeChecker.getNonNullableType(type);
+  return isPromiseOrObservable(type) && isNull(getTypeArguments(type)[0]);
 }
 
 /**

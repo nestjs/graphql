@@ -36,6 +36,7 @@ import {
   getOutputExtension,
   getTypeReferenceAsString,
   hasNullableItems,
+  resolvesToNull,
 } from '../utils/plugin-utils.js';
 import { typeReferenceToIdentifier } from '../utils/type-reference-to-identifier.util.js';
 
@@ -578,8 +579,9 @@ export class ModelClassVisitor {
     let nullable: boolean | NullableList | undefined = isNullable || undefined;
 
     if (!typeArrowFunction) {
+      nullable = isNullable || resolvesToNull(type, typeChecker) || undefined;
       if (hasNullableItems(type, typeChecker)) {
-        nullable = isNullable ? 'itemsAndList' : 'items';
+        nullable = nullable ? 'itemsAndList' : 'items';
       }
       typeArrowFunction =
         typeArrowFunction ||
@@ -652,6 +654,8 @@ export class ModelClassVisitor {
       // The inferred type of "readonly limit = 10" is the literal 10
       type = typeChecker.getBaseTypeOfLiteralType(type);
     }
+    // The union may not be spelled out, as in `Maybe<string>` or an inferred type
+    type = typeChecker.getNonNullableType(type);
 
     const typeReferenceDescriptor = getTypeReferenceAsString(type, typeChecker);
     if (!typeReferenceDescriptor.typeName) {

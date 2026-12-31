@@ -820,6 +820,110 @@ export class InviteInput {
   });
 });
 
+describe('API model properties: nullable types not written as a union', () => {
+  const declarations = `
+type Maybe<T> = T | null;
+type OptionalName = string | null | undefined;
+
+enum Status {
+    ENABLED,
+    DISABLED
+}
+
+@ObjectType()
+export class Owner {
+    name: string;
+}
+`;
+
+  it('should keep the type of an alias that includes null', () => {
+    const source = `${declarations}
+@ObjectType()
+export class Cat {
+    name: Maybe<string>;
+    age?: Maybe<number>;
+    indoor: Maybe<boolean>;
+    bornAt: Maybe<Date>;
+    status: Maybe<Status>;
+    owner: Maybe<Owner>;
+    tags: Maybe<string[]>;
+    nicknames: Maybe<Maybe<string>[]>;
+    alias: OptionalName;
+
+    @Field()
+    color: Maybe<string>;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain('name: { nullable: true, type: () => String }');
+    expect(actual).toContain('age: { nullable: true, type: () => Number }');
+    expect(actual).toContain('indoor: { nullable: true, type: () => Boolean }');
+    expect(actual).toContain('bornAt: { nullable: true, type: () => Date }');
+    expect(actual).toContain('status: { nullable: true, type: () => Status }');
+    expect(actual).toMatch(
+      /owner: \{ nullable: true, type: \(\) => (\w+\.)?Owner \}/,
+    );
+    expect(actual).toContain('tags: { nullable: true, type: () => [String] }');
+    expect(actual).toContain(
+      'nicknames: { nullable: "itemsAndList", type: () => [String] }',
+    );
+    expect(actual).toContain('alias: { nullable: true, type: () => String }');
+    expect(actual).toContain('Field(() => String, { nullable: true })');
+  });
+
+  it('should keep the type of a promise of a nullable value', () => {
+    const source = `${declarations}
+@ObjectType()
+export class Cat {
+    owner: Promise<Owner | null>;
+    status: Promise<Maybe<Status>>;
+    tags: Promise<string[] | null>;
+    nicknames: Promise<(string | null)[] | null>;
+    breeder: Promise<Owner>;
+
+    @Field(() => Owner)
+    vet: Promise<Owner | null>;
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toMatch(
+      /owner: \{ nullable: true, type: \(\) => (\w+\.)?Owner \}/,
+    );
+    expect(actual).toContain('status: { nullable: true, type: () => Status }');
+    expect(actual).toContain('tags: { nullable: true, type: () => [String] }');
+    expect(actual).toContain(
+      'nicknames: { nullable: "itemsAndList", type: () => [String] }',
+    );
+    expect(actual).toMatch(/breeder: \{ type: \(\) => (\w+\.)?Owner \}/);
+    expect(actual).toContain('Field(() => Owner, {})');
+  });
+
+  it('should keep the inferred type of a getter that can return null', () => {
+    const source = `${declarations}
+@ObjectType()
+export class Cat {
+    tags: string[];
+    owners: Owner[];
+
+    get firstTag() { return this.tags.length ? this.tags[0] : null; }
+    get firstOwner() { return this.owners.length ? this.owners[0] : null; }
+    get status() { return this.tags.length ? Status.ENABLED : null; }
+}
+`;
+
+    const actual = transpile(source, {});
+    expect(actual).toContain(
+      'firstTag: { nullable: true, type: () => String }',
+    );
+    expect(actual).toMatch(
+      /firstOwner: \{ nullable: true, type: \(\) => (\w+\.)?Owner \}/,
+    );
+    expect(actual).toContain('status: { nullable: true, type: () => Status }');
+  });
+});
+
 describe('API model properties: readonly arrays', () => {
   it('should type readonly arrays like mutable ones', () => {
     const source = `
