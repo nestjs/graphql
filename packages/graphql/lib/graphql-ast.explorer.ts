@@ -198,7 +198,11 @@ export class GraphQLAstExplorer {
   ) {
     switch (item.kind) {
       case 'SchemaDefinition':
-        return this.toRootSchemaDefinitionStructure(item.operationTypes, mode);
+        return this.toRootSchemaDefinitionStructure(
+          item.operationTypes,
+          mode,
+          options,
+        );
       case 'ObjectTypeDefinition':
       case 'ObjectTypeExtension':
       case 'InputObjectTypeDefinition':
@@ -222,6 +226,7 @@ export class GraphQLAstExplorer {
   toRootSchemaDefinitionStructure(
     operationTypes: ReadonlyArray<OperationTypeDefinitionNode>,
     mode: 'class' | 'interface',
+    options: DefinitionsGeneratorOptions = {},
   ): ClassDeclarationStructure | InterfaceDeclarationStructure {
     const structureKind =
       mode === 'class'
@@ -236,7 +241,7 @@ export class GraphQLAstExplorer {
         const interfaceName = typeName || tempOperationName;
         return {
           name: interfaceName,
-          type: this.addSymbolIfRoot(upperFirst(interfaceName)),
+          type: this.getDeclaredTypeName(interfaceName, options),
         };
       })
       .filter(Boolean);
@@ -269,14 +274,10 @@ export class GraphQLAstExplorer {
         ? tsMorphLib.StructureKind.Class
         : tsMorphLib.StructureKind.Interface;
     const isRoot = this.root.indexOf(parentName) >= 0;
-    // Don't transform root type names (Query, Mutation, Subscription)
-    const transformedName = isRoot
-      ? parentName
-      : this.getTransformedTypeName(parentName, options);
     const parentStructure:
       | ClassDeclarationStructure
       | InterfaceDeclarationStructure = {
-      name: this.addSymbolIfRoot(upperFirst(transformedName)),
+      name: this.getDeclaredTypeName(parentName, options),
       isExported: true,
       isAbstract: isRoot && mode === 'class',
       kind: structureKind,
@@ -419,7 +420,7 @@ export class GraphQLAstExplorer {
           ? `${stringifyType(arrayType)}[]`
           : `Nullable<${stringifyType(arrayType)}[]>`;
       }
-      const typeName = this.addSymbolIfRoot(getNodeName(type) ?? 'unknown');
+      const typeName = getNodeName(type) ?? 'unknown';
       return required
         ? this.getType(typeName, options)
         : `Nullable<${this.getType(typeName, options)}>`;
@@ -453,10 +454,9 @@ export class GraphQLAstExplorer {
     if (isDefault) {
       return defaults[typeName];
     }
-    const transformedName = this.getTransformedTypeName(typeName, options);
     return this.typeNamesToKeep.has(typeName)
-      ? transformedName
-      : upperFirst(transformedName);
+      ? this.getTransformedTypeName(typeName, options)
+      : this.getDeclaredTypeName(typeName, options);
   }
 
   getDefaultTypes(options: DefinitionsGeneratorOptions): {
@@ -619,6 +619,18 @@ export class GraphQLAstExplorer {
 
   isRoot(name: string): boolean {
     return ['IQuery', 'IMutation', 'ISubscription'].indexOf(name) >= 0;
+  }
+
+  /** The name that an object, interface or input type is declared with. */
+  private getDeclaredTypeName(
+    name: string,
+    options: DefinitionsGeneratorOptions,
+  ): string {
+    // Don't transform root type names (Query, Mutation, Subscription)
+    const transformedName = this.root.includes(name)
+      ? name
+      : this.getTransformedTypeName(name, options);
+    return this.addSymbolIfRoot(upperFirst(transformedName));
   }
 
   private getTransformedTypeName(

@@ -416,5 +416,44 @@ describe('GraphQLAstExplorer', () => {
         expect(definitions).not.toContain('type Date');
       });
     });
+
+    it('should refer to root types by their declared names when "typeName" is used', async () => {
+      const sourceFile = await new GraphQLAstExplorer().explore(
+        gql`
+          schema {
+            query: RootQuery
+            mutation: Mutation
+          }
+
+          type RootQuery {
+            cats: [String!]!
+          }
+
+          type Mutation {
+            createCat: CreateCatPayload!
+          }
+
+          type CreateCatPayload {
+            query: RootQuery!
+            mutation: Mutation
+            mutations: [Mutation!]!
+          }
+        `,
+        'graphql.ts',
+        'interface',
+        { typeName: (name: string) => `${name}Schema` },
+      );
+      const diagnostics = sourceFile
+        .getPreEmitDiagnostics()
+        .map((diagnostic) => diagnostic.getMessageText());
+      const definitions = sourceFile.getFullText();
+
+      expect(diagnostics).toEqual([]);
+      expect(definitions).toContain('RootQuery: RootQuerySchema;');
+      expect(definitions).toContain('Mutation: IMutation;');
+      expect(definitions).toContain('query: RootQuerySchema;');
+      expect(definitions).toContain('mutation?: Nullable<IMutation>;');
+      expect(definitions).toContain('mutations: IMutation[];');
+    });
   });
 });
