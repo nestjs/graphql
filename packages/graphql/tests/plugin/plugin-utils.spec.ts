@@ -69,6 +69,48 @@ describe('plugin-utils', () => {
       });
     });
 
+    describe('when TypeScript escapes characters of the path', () => {
+      it('should replace path to relative in a project folder with non-ASCII characters', () => {
+        const actual = replaceImportPath(
+          'import("C:/Users/Jos\\u00E9/project/src/author.model").Author',
+          'C:/Users/José/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'require("./author.model").Author',
+          importPath: './author.model',
+        });
+      });
+
+      it('should keep the non-ASCII characters of a source folder', () => {
+        const actual = replaceImportPath(
+          'import("/root/project/src/usu\\u00E1rios/\\uD83D\\uDE80.model").Usuario',
+          '/root/project/src/post.model.ts',
+          { readonly: false },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'require("./usuários/🚀.model").Usuario',
+          importPath: './usuários/🚀.model',
+        });
+      });
+
+      it('should replace path to relative in "readonly" mode', () => {
+        const actual = replaceImportPath(
+          'import("/root/\\u9879\\u76EE/src/author.model").Author',
+          '/root/项目/src/posts/post.model.ts',
+          { readonly: true, pathToSource: '/root/项目/src' },
+        );
+
+        expect(actual).toStrictEqual({
+          typeReference: 'await import("./author.model")',
+          typeName: 'Author',
+          importPath: './author.model',
+        });
+      });
+    });
+
     describe('when "esmCompatible" is true', () => {
       it('should strip import attributes and append the output extension', () => {
         const actual = replaceImportPath(

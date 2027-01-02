@@ -946,3 +946,48 @@ export class PayInput {
     );
   });
 });
+
+describe('API model properties: file paths with non-ASCII characters', () => {
+  it('should reference exported types with a relative path', () => {
+    const source = `
+export enum Role {
+    Admin = 'ADMIN',
+    User = 'USER',
+}
+
+@InputType()
+export class Owner {
+    name: string;
+}
+
+@InputType()
+export class CatInput {
+    role: Role;
+    owners: Owner[];
+}
+`;
+    const options: ts.CompilerOptions = {
+      ...defaultCompilerOptions,
+      module: ts.ModuleKind.CommonJS,
+    };
+    // Exported types are printed with the path of the file they come from
+    const filename = 'José/项目/cat.input.ts';
+    const fakeProgram = ts.createProgram([filename], options);
+
+    const actual = ts.transpileModule(source, {
+      compilerOptions: options,
+      fileName: filename,
+      transformers: {
+        before: [before({}, fakeProgram)],
+      },
+    }).outputText;
+
+    expect(actual).toContain(
+      'role: { type: () => require("./cat.input").Role }',
+    );
+    expect(actual).toContain(
+      'owners: { type: () => [require("./cat.input").Owner] }',
+    );
+    expect(actual).toContain('const eager_import_0 = require("./cat.input");');
+  });
+});
