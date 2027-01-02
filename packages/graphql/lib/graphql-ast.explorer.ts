@@ -489,7 +489,10 @@ export class GraphQLAstExplorer {
           return undefined;
         }
         return {
-          name: elementName,
+          // Arguments are passed by position, so the parameter can be renamed
+          name: this.isReservedWord(elementName)
+            ? `_${elementName}`
+            : elementName,
           type: name,
           hasQuestionToken: !required,
           kind: tsMorphLib.StructureKind.Parameter,
@@ -644,5 +647,17 @@ export class GraphQLAstExplorer {
     }
     // "*/" in a description would close the emitted comment early
     return [{ description: description.replaceAll('*/', '*\\/') }];
+  }
+
+  /** Whether `name` is a reserved word in TypeScript modules, e.g. "class" or "private". */
+  private isReservedWord(name: string): boolean {
+    const { ts } = tsMorphLib;
+    const token = ts
+      .createScanner(ts.ScriptTarget.Latest, true, undefined, name)
+      .scan();
+    return (
+      token >= ts.SyntaxKind.FirstReservedWord &&
+      token <= ts.SyntaxKind.LastFutureReservedWord
+    );
   }
 }

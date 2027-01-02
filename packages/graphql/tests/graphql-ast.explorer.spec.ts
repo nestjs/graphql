@@ -272,6 +272,34 @@ describe('GraphQLAstExplorer', () => {
       expect(getTypenameField('IQuery').type).toBe("'Query'");
     });
 
+    it.each(['class', 'interface'] as const)(
+      'should rename arguments named like a reserved word (%s)',
+      async (mode) => {
+        const sourceFile = await new GraphQLAstExplorer().explore(
+          gql`
+            type Query {
+              flights(class: String!, in: String, from: String): [String!]!
+              repositories(private: Boolean): [String!]!
+            }
+          `,
+          'graphql.ts',
+          mode,
+        );
+        const diagnostics = sourceFile
+          .getPreEmitDiagnostics()
+          .map((diagnostic) => diagnostic.getMessageText());
+        const definitions = sourceFile.getFullText();
+
+        expect(diagnostics).toEqual([]);
+        expect(definitions).toContain(
+          'flights(_class: string, _in?: Nullable<string>, from?: Nullable<string>)',
+        );
+        expect(definitions).toContain(
+          'repositories(_private?: Nullable<boolean>)',
+        );
+      },
+    );
+
     describe('when the schema has lowercase type names', () => {
       const document = gql`
         scalar timestamptz
